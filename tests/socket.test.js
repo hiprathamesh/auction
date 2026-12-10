@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { once } = require("node:events");
+const { randomBytes } = require("node:crypto");
 const {
   wait,
   nextEvent,
@@ -22,6 +23,45 @@ test("a public user ID is insufficient to reclaim the host seat", async (t) => {
   attacker.emit("room:rejoin", { code: seat.roomCode, userId: seat.userId });
   assert.match((await rejected).message, /session|credential|invalid/i);
   assert.ok(seat.reconnectToken, "a private reconnect token must be issued");
+});
+
+test("an interrupted guest join can resume the same seat on a new socket", async (t) => {
+  const server = await startServer(t);
+  const host = await server.connect();
+  const { roomCode: code } = await createRoom(host);
+  const guest = await server.connect();
+  const joinToken = randomBytes(32).toString("base64url");
+  const payload = { code, name: "Guest", teamId: "MI", joinToken };
+  const added = nextRoom(host, (room) => room.users.length === 2);
+  guest.emit("room:join", payload);
+  const original = (await added).users.find((user) => user.teamId === "MI");
+  guest.disconnect();
+  const stranger = await server.connect();
+  const lookup = (socket, token) =>
+    socket
+      .timeout(2000)
+      .emitWithAck("room:findSeat", { code, joinToken: token });
+  assert.deepEqual(
+    await lookup(stranger, randomBytes(32).toString("base64url")),
+    {
+      ok: true,
+      seat: null,
+    },
+  );
+  const retry = await server.connect();
+  const retried = nextEvent(retry, "room:joined");
+  assert.equal(
+    (await retry.timeout(2000).emitWithAck("room:join", payload)).ok,
+    true,
+  );
+  assert.equal((await retried).userId, original.id);
+  retry.disconnect();
+  const refreshed = await server.connect();
+  const restored = nextEvent(refreshed, "room:joined");
+  assert.equal((await lookup(refreshed, joinToken)).joined, true);
+  assert.equal((await restored).userId, original.id);
+  assert.equal(refreshed.testRoom.users.length, 2);
+  assert.ok(!JSON.stringify(refreshed.testRoom).includes(joinToken));
 });
 
 test("optional origin restrictions reject untrusted browser origins", async (t) => {

@@ -17,6 +17,34 @@ function writeStorage(type, key, value) {
 
 const sessionKey = (code) => `iplRoomSession:${code}`;
 const replacementKey = (code) => `iplRoomReplaced:${code}`;
+const pendingJoinKey = (code) => `iplPendingJoin:${code}`;
+const pendingJoins = new Map();
+
+export function getPendingJoin(code) {
+  const token =
+    pendingJoins.get(code) ||
+    readStorage("sessionStorage", pendingJoinKey(code));
+  return /^[A-Za-z0-9_-]{43}$/.test(token || "") ? token : undefined;
+}
+
+export function prepareJoin(code) {
+  const token =
+    getPendingJoin(code) ||
+    btoa(
+      String.fromCharCode(...window.crypto.getRandomValues(new Uint8Array(32))),
+    )
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  pendingJoins.set(code, token);
+  writeStorage("sessionStorage", pendingJoinKey(code), token);
+  return token;
+}
+
+export function clearPendingJoin(code) {
+  pendingJoins.delete(code);
+  writeStorage("sessionStorage", pendingJoinKey(code), null);
+}
 const hasSeatCredentials = (session) =>
   typeof session?.userId === "string" &&
   session.userId.length > 0 &&
@@ -64,6 +92,7 @@ export function readRoomSession(code) {
 }
 
 export function saveRoomSession(code, session) {
+  clearPendingJoin(code);
   for (const storage of ["sessionStorage", "localStorage"]) {
     writeStorage(storage, "iplRoomCode", code);
     writeStorage(storage, sessionKey(code), JSON.stringify(session));

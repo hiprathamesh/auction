@@ -4,14 +4,60 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#090e1a" />
-    <meta name="description" content="A private IPL auction room and live T20 league simulator for your friends." />
+    <meta
+      name="description"
+      content="A private IPL auction room and live T20 league simulator for your friends."
+    />
     <title>Auction Arena — IPL Auction Game</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      let recoveringPage = false;
+      function recoverPage() {
+        if (recoveringPage) return;
+        recoveringPage = true;
+        const url = new URL(window.location.href);
+        if (!url.searchParams.has("_arena_reload")) {
+          url.searchParams.set("_arena_reload", Date.now());
+          window.location.replace(url);
+          return;
+        }
+        const showError = () => {
+          document.getElementById("root").hidden = true;
+          document.getElementById("load-error").hidden = false;
+        };
+        if (document.readyState === "loading")
+          document.addEventListener("DOMContentLoaded", showError, {
+            once: true,
+          });
+        else showError();
+      }
+      window.addEventListener("arena:load-error", recoverPage);
+      window.addEventListener(
+        "error",
+        (event) => {
+          if (
+            event.target instanceof HTMLScriptElement &&
+            event.target.type === "module"
+          )
+            recoverPage();
+        },
+        true,
+      );
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><p role="status">Loading Auction Arena…</p></div>
+    <section id="load-error" hidden role="alert">
+      <p>Auction Arena couldn’t load. Check your connection and try again.</p>
+      <button type="button" onclick="window.location.reload()">
+        Reload page
+      </button>
+    </section>
     <script type="module" src="/src/entry.jsx"></script>
   </body>
 </html>

@@ -56,6 +56,7 @@ const io = new Server(server, {
 });
 const rooms = new Map();
 const socketByUser = new Map();
+const seatRecoveryKey = crypto.randomBytes(32);
 const seasonDatabasePath = process.env.SEASONS_DB_PATH
   ? path.resolve(process.env.SEASONS_DB_PATH)
   : path.join(ROOT, ".local", "seasons.sqlite");
@@ -596,6 +597,50 @@ app.use(
     },
   }),
 );
+// The VM keeps each release in releases/<commit>/dist. Existing tabs may
+// still request a lazy-loaded chunk from one of the previous releases.
+const releaseDirectory = path.dirname(DIST);
+const releasesDirectory = path.dirname(releaseDirectory);
+if (
+  path.basename(releasesDirectory) === "releases" &&
+  /^[a-f0-9]{40}$/.test(path.basename(releaseDirectory))
+) {
+  const recentAssets = fs
+    .readdirSync(releasesDirectory, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        /^[a-f0-9]{40}$/.test(entry.name) &&
+        entry.name !== path.basename(releaseDirectory),
+    )
+    .map((entry) => {
+      const release = path.join(releasesDirectory, entry.name);
+      return {
+        directory: path.join(release, "dist", "assets"),
+        modified: fs.statSync(release, { throwIfNoEntry: false })?.mtimeMs ?? 0,
+      };
+    })
+    .filter(({ directory }) => fs.existsSync(directory))
+    .sort((a, b) => b.modified - a.modified)
+    .slice(0, 2);
+  for (const { directory } of recentAssets) {
+    app.use(
+      "/assets",
+      express.static(directory, {
+        maxAge: "1y",
+        immutable: true,
+        index: false,
+      }),
+    );
+  }
+}
+app.use("/assets", (_req, res) =>
+  res
+    .set("Cache-Control", "no-store")
+    .status(404)
+    .type("text/plain")
+    .send("Asset not found."),
+);
 // Saved seasons and room checkpoints can still contain the old image URLs.
 app.get(
   /^\/player-portraits\/([a-z0-9-]+)\.(?:jpe?g|png|avif)$/,
@@ -609,7 +654,8 @@ app.get(
 );
 app.use("/player-portraits", (_req, res) => res.sendStatus(404));
 app.get("*", (req, res, next) => {
-  if (req.path.startsWith("/api/")) return next();
+  if (/^\/api(?:\/|$)/i.test(req.path) || path.posix.extname(req.path))
+    return next();
   res.sendFile(path.join(DIST, "index.html"), {
     headers: { "Cache-Control": "no-cache" },
   });
@@ -674,19 +720,52 @@ function newCredential() {
 function credentialHash(token) {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
+function isCredential(token) {
+  return typeof token === "string" && /^[A-Za-z0-9_-]{43}$/.test(token);
+}
 function validCredential(user, token) {
-  if (
-    !user?.credentialHash ||
-    typeof token !== "string" ||
-    !/^[A-Za-z0-9_-]{43}$/.test(token)
-  )
-    return false;
+  if (!user?.credentialHash || !isCredential(token)) return false;
   const actual = Buffer.from(credentialHash(token), "hex");
   const expected = Buffer.from(user.credentialHash, "hex");
   return (
     actual.length === expected.length &&
     crypto.timingSafeEqual(actual, expected)
   );
+}
+function recoveryProof(room, user, expiresAt) {
+  const proof = crypto
+    .createHmac("sha256", seatRecoveryKey)
+    .update(
+      JSON.stringify([
+        room.code,
+        user.id,
+        user.identityId,
+        user.credentialHash,
+        expiresAt,
+      ]),
+    )
+    .digest("base64url");
+  return `${expiresAt}.${proof}`;
+}
+function resumePendingJoin(socket, room, joinToken, acknowledge) {
+  if (!room || !isCredential(joinToken)) return false;
+  const user = room.users.find((candidate) =>
+    validCredential(candidate, joinToken),
+  );
+  if (!user) return false;
+  if (room.settings.identifiedOnly && !hasSeatIdentity(socket, user)) {
+    roomFailure(
+      socket,
+      acknowledge,
+      "ROOM_IDENTITY_REQUIRED",
+      "Identify yourself with the ID you used for this seat to continue.",
+    );
+    return true;
+  }
+  joinSocket(socket, room, user, joinToken);
+  if (typeof acknowledge === "function")
+    acknowledge({ ok: true, joined: true });
+  return true;
 }
 function leaveCurrentRoom(socket) {
   const { room, user } = getRoomAndUser(socket);
@@ -849,8 +928,10 @@ io.on("connection", (socket) => {
         (!stringField("code", 32) ||
           !stringField("userId") ||
           !stringField("reconnectToken"))) ||
-      (event === "room:join" && !stringField("code", 32)) ||
-      (event === "room:findSeat" && !stringField("code", 32)) ||
+      (["room:join", "room:findSeat"].includes(event) &&
+        (!stringField("code", 32) ||
+          (payload.joinToken !== undefined &&
+            !isCredential(payload.joinToken)))) ||
       (event === "room:recoverSeat" &&
         (!stringField("code", 32) || !stringField("recoveryId"))) ||
       (event === "lobby:retain" &&
@@ -939,25 +1020,18 @@ io.on("connection", (socket) => {
       : null;
 
   function offerSeatRecovery(room, user) {
-    const recoveryId = newCredential();
-    socket.data.seatRecovery = {
-      recoveryId,
-      code: room.code,
-      userId: user.id,
-      credentialHash: user.credentialHash,
-      expiresAt: Date.now() + 5 * 60 * 1000,
-    };
     return {
-      recoveryId,
+      recoveryId: recoveryProof(room, user, Date.now() + 5 * 60 * 1000),
       code: room.code,
       name: user.name,
       teamName: user.teamName,
     };
   }
 
-  onAction("room:findSeat", ({ code }, acknowledge) => {
+  onAction("room:findSeat", ({ code, joinToken }, acknowledge) => {
     if (typeof acknowledge !== "function") return;
     const room = rooms.get(code.trim().toUpperCase());
+    if (resumePendingJoin(socket, room, joinToken, acknowledge)) return;
     const identityId = socketIdentity(socket);
     const user = room && seatForIdentity(room, identityId);
     acknowledge({
@@ -967,17 +1041,18 @@ io.on("connection", (socket) => {
   });
 
   onAction("room:recoverSeat", ({ code, recoveryId }, acknowledge) => {
-    const offer = socket.data.seatRecovery;
     const room = rooms.get(code.trim().toUpperCase());
     const user = room && seatForIdentity(room, socketIdentity(socket));
+    const match = /^(\d{13})\.[A-Za-z0-9_-]{43}$/.exec(recoveryId);
+    const expiresAt = Number(match?.[1]);
     if (
-      !offer ||
-      offer.recoveryId !== recoveryId ||
-      offer.code !== room?.code ||
       !user ||
-      user.id !== offer.userId ||
-      user.credentialHash !== offer.credentialHash ||
-      Date.now() >= offer.expiresAt
+      !match ||
+      Date.now() >= expiresAt ||
+      !crypto.timingSafeEqual(
+        Buffer.from(recoveryId),
+        Buffer.from(recoveryProof(room, user, expiresAt)),
+      )
     ) {
       return roomFailure(
         socket,
@@ -986,7 +1061,6 @@ io.on("connection", (socket) => {
         "Check for your saved seat again, then confirm to continue.",
       );
     }
-    delete socket.data.seatRecovery;
     const reconnectToken = newCredential();
     user.credentialHash = credentialHash(reconnectToken);
     const hostRecoveryToken =
@@ -1000,7 +1074,7 @@ io.on("connection", (socket) => {
   onAction(
     "room:join",
     (
-      { code: rawCode, name: rawName, teamId, resumeUserId } = {},
+      { code: rawCode, name: rawName, teamId, resumeUserId, joinToken } = {},
       acknowledge,
     ) => {
       const fail = (code, message) =>
@@ -1020,6 +1094,7 @@ io.on("connection", (socket) => {
           "ROOM_SEAT_INVALID",
           "Use your saved session credentials to rejoin.",
         );
+      if (resumePendingJoin(socket, room, joinToken, acknowledge)) return;
       const identityId = socketIdentity(socket);
       const existing = seatForIdentity(room, identityId);
       if (existing) {
@@ -1034,7 +1109,7 @@ io.on("connection", (socket) => {
           "ROOM_SEAT_EXISTS",
         );
       }
-      const name = normalizeName(rawName);
+      const name = normalizeName(rawName) || identityId || "";
       if (name.length < 2)
         return fail(
           "ROOM_JOIN_INVALID",
@@ -1049,7 +1124,7 @@ io.on("connection", (socket) => {
           "ROOM_IDENTITY_REQUIRED",
           "Identify yourself before joining this room.",
         );
-      const reconnectToken = newCredential();
+      const reconnectToken = joinToken || newCredential();
       user.credentialHash = credentialHash(reconnectToken);
       const result = game.addUser(room, user);
       if (result.error) return fail("ROOM_JOIN_INVALID", result.error);

@@ -12,6 +12,7 @@ export function LandingScreen(props) {
     setDisplayName,
     createRoom,
     joinRoom,
+    joinStatus,
     roomCode,
     setRoomCode,
     recoveryInput,
@@ -162,24 +163,28 @@ export function LandingScreen(props) {
         <div className="mode-tabs">
           <button
             className={view === "create" ? "active" : ""}
+            disabled={Boolean(joinStatus)}
             onClick={() => setView("create")}
           >
             Create room
           </button>
           <button
             className={view === "join" ? "active" : ""}
+            disabled={Boolean(joinStatus)}
             onClick={() => setView("join")}
           >
             Join a room
           </button>
           <button
             className={view === "recover" ? "active" : ""}
+            disabled={Boolean(joinStatus)}
             onClick={() => setView("recover")}
           >
             Recover host
           </button>
           <button
             className={view === "identity" ? "active" : ""}
+            disabled={Boolean(joinStatus)}
             onClick={() => setView("identity")}
           >
             Identity
@@ -211,7 +216,7 @@ export function LandingScreen(props) {
               {seatOffer && (
                 <button
                   className="button primary"
-                  disabled={seatStatus === "checking" || !appOnline}
+                  disabled={seatStatus === "checking"}
                   onClick={recoverSeat}
                 >
                   Continue with my seat
@@ -395,7 +400,7 @@ export function LandingScreen(props) {
               <button
                 type="button"
                 className="seat-retry-link"
-                disabled={!appOnline}
+                disabled={Boolean(joinStatus)}
                 onClick={retrySeat}
               >
                 Return to a saved seat
@@ -450,7 +455,8 @@ export function LandingScreen(props) {
             <button
               className="button primary full-button"
               disabled={
-                !appOnline ||
+                Boolean(joinStatus) ||
+                (view !== "join" && !appOnline) ||
                 (view === "recover"
                   ? !recoveryInput.trim() || roomCode.trim().length < 5
                   : view === "join"
@@ -466,13 +472,24 @@ export function LandingScreen(props) {
                     : joinRoom
               }
             >
-              {view === "create"
-                ? "Create private room"
-                : view === "recover"
-                  ? "Recover host seat"
-                  : "Join auction room"}{" "}
+              {joinStatus === "connecting"
+                ? "Connecting…"
+                : joinStatus === "joining"
+                  ? "Joining room…"
+                  : view === "create"
+                    ? "Create private room"
+                    : view === "recover"
+                      ? "Recover host seat"
+                      : "Join auction room"}{" "}
               <span>↗</span>
             </button>
+            {joinStatus && (
+              <small role="status">
+                {joinStatus === "connecting"
+                  ? "Connecting to the server."
+                  : "Waiting for the room to confirm your seat."}
+              </small>
+            )}
             <div className="secure-note">
               <span>◇</span> Private room · Share the room link with friends.
             </div>

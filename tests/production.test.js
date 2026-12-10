@@ -3,10 +3,11 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { chromium, expect } = require("@playwright/test");
 const { startServer } = require("./helpers/server");
 
 test(
-  "a production build is served with fresh HTML and cacheable hashed assets",
+  "a production build serves current and prior assets and recovers from missing bundles",
   { timeout: 30000 },
   async (t) => {
     const directory = fs.mkdtempSync(
@@ -16,12 +17,22 @@ test(
       assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
       fs.rmSync(directory, { recursive: true, force: true });
     });
+    const releases = path.join(directory, "releases");
+    const dist = path.join(releases, "a".repeat(40), "dist");
+    const previousAssets = path.join(
+      releases,
+      "b".repeat(40),
+      "dist",
+      "assets",
+    );
+    fs.mkdirSync(previousAssets, { recursive: true });
+    fs.writeFileSync(path.join(previousAssets, "old-chunk.js"), "export {};");
     const { build } = await import("vite");
     await build({
-      build: { outDir: directory, emptyOutDir: false },
+      build: { outDir: dist, emptyOutDir: false },
       logLevel: "silent",
     });
-    const server = await startServer(t, { DIST_DIR: directory });
+    const server = await startServer(t, { DIST_DIR: dist });
     const index = await fetch(server.url);
     assert.equal(index.status, 200);
     assert.match(index.headers.get("cache-control"), /no-cache/);
@@ -31,6 +42,62 @@ test(
     const asset = await fetch(new URL(script[1], server.url));
     assert.equal(asset.status, 200);
     assert.match(asset.headers.get("cache-control"), /immutable/);
+    const prior = await fetch(new URL("/assets/old-chunk.js", server.url));
+    assert.equal(prior.status, 200);
+    assert.match(prior.headers.get("content-type"), /javascript/);
+    assert.match(prior.headers.get("cache-control"), /immutable/);
+    assert.equal(await prior.text(), "export {};");
+    const missing = await fetch(new URL("/assets/nonexistent.js", server.url));
+    assert.equal(missing.status, 404);
+    assert.match(missing.headers.get("content-type"), /text\/plain/);
+    assert.equal(missing.headers.get("cache-control"), "no-store");
+    assert.equal(
+      (await fetch(new URL("/favicon.ico", server.url))).status,
+      404,
+    );
+    assert.equal((await fetch(new URL("/s/123", server.url))).status, 200);
     assert.equal((await fetch(`${server.url}/api/health`)).status, 200);
+
+    const localChrome = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+    const executablePath =
+      process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
+      (fs.existsSync(localChrome) ? localChrome : undefined);
+    const browser = await chromium.launch({ executablePath });
+    t.after(() => browser.close());
+    for (const [pattern, permanent] of [
+      [/\/assets\/index-[^/]+\.js$/, false],
+      [/\/assets\/main-[^/]+\.js$/, false],
+      [/\/assets\/index-[^/]+\.js$/, true],
+    ]) {
+      const page = await browser.newPage();
+      await page.route("https://fonts.googleapis.com/**", (route) =>
+        route.fulfill({ contentType: "text/css", body: "" }),
+      );
+      let misses = 0;
+      await page.route(pattern, async (route) => {
+        const documentUrl = route.request().headers().referer || page.url();
+        if (permanent || !documentUrl.includes("_arena_reload=")) {
+          misses++;
+          return route.fulfill({ status: 404, body: "Asset not found." });
+        }
+        return route.continue();
+      });
+      await page.goto(`${server.url}/?room=ABCDE`, {
+        waitUntil: "domcontentloaded",
+      });
+      if (permanent) {
+        await expect(
+          page.getByRole("button", { name: "Reload page" }),
+        ).toBeVisible();
+        assert.equal(misses, 2);
+      } else {
+        await expect(
+          page.getByRole("button", { name: "Join a room" }),
+        ).toBeVisible();
+        await expect(page).toHaveURL(`${server.url}/?room=ABCDE`);
+        assert.ok(misses > 0);
+      }
+      await page.close();
+    }
   },
 );

@@ -4,8 +4,9 @@ const path = window.location.pathname;
 const match = path.match(/^\/s(?:\/|)([1-9]\d*)\/?$/i);
 const player = path.match(/^\/p\/([a-z][a-z0-9-]*)\/?$/i);
 const user = path.match(/^\/u\/([a-z][a-z0-9]{3,31})\/?$/i);
+let page;
 if (match) {
-  import("./archive/SeasonArchive.jsx").then(({ SeasonArchive }) => {
+  page = import("./archive/SeasonArchive.jsx").then(({ SeasonArchive }) => {
     createRoot(document.getElementById("root")).render(
       <SeasonArchive id={Number(match[1])} />,
     );
@@ -17,7 +18,7 @@ if (match) {
   player ||
   user
 ) {
-  import("./hub/Hub.jsx").then(
+  page = import("./hub/Hub.jsx").then(
     ({ HubHome, HubSeasons, PlayersIndex, PlayerProfile, UserProfile }) => {
       const page = player ? (
         <PlayerProfile id={player[1]} />
@@ -34,5 +35,15 @@ if (match) {
     },
   );
 } else {
-  import("./main.jsx");
+  page = import("./main.jsx");
 }
+
+page
+  .then(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("_arena_reload")) {
+      url.searchParams.delete("_arena_reload");
+      window.history.replaceState(window.history.state, "", url);
+    }
+  })
+  .catch(() => window.dispatchEvent(new Event("arena:load-error")));

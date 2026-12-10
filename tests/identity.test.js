@@ -154,7 +154,7 @@ test("restricted rooms require a verified identity for new and saved seats", asy
     const original = (await sold).users.find((user) => user.id === seat.userId);
     assert.equal(original.squadCount, 1);
 
-    const replacement = await server.connect(friendCookie);
+    const lookupConnection = await server.connect(friendCookie);
     const lookup = (socket) =>
       socket.timeout(2000).emitWithAck("room:findSeat", { code });
     const reclaim = (socket, recoveryId) =>
@@ -162,7 +162,7 @@ test("restricted rooms require a verified identity for new and saved seats", asy
         .timeout(2000)
         .emitWithAck("room:recoverSeat", { code, recoveryId });
     assert.equal((await lookup(guest)).seat, null);
-    const found = await replacement
+    const found = await lookupConnection
       .timeout(2000)
       .emitWithAck("room:join", { code });
     assert.equal(found.seat.name, original.name);
@@ -171,6 +171,8 @@ test("restricted rooms require a verified identity for new and saved seats", asy
       (await reclaim(wrongIdentity, found.seat.recoveryId)).ok,
       false,
     );
+    lookupConnection.disconnect();
+    const replacement = await server.connect(friendCookie);
     const replaced = nextEvent(returning, "room:replaced");
     const recovered = nextEvent(replacement, "room:joined");
     assert.equal((await reclaim(replacement, found.seat.recoveryId)).ok, true);

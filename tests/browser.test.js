@@ -93,9 +93,24 @@ test(
       assert.equal(response.status(), 200);
     };
     await identifyFriend(friendContext);
+    let allowConnection;
+    const connectionGate = new Promise((resolve) => {
+      allowConnection = resolve;
+    });
+    t.after(allowConnection);
+    await friend.route("**/socket.io/**", async (route) => {
+      await connectionGate;
+      await route.continue();
+    });
     await friend.goto(`${url}/?room=${roomCode}`);
     await friend.getByLabel("YOUR DISPLAY NAME").fill("Audit Friend");
     await friend.getByRole("button", { name: "Join auction room" }).click();
+    await expect(
+      friend
+        .getByRole("status")
+        .filter({ hasText: "Connecting to the server." }),
+    ).toBeVisible();
+    allowConnection();
     await expect(host.getByText("Audit Friend", { exact: true })).toBeVisible();
     await host.getByRole("button", { name: "I'm ready" }).click();
     await friend.getByRole("button", { name: "I'm ready" }).click();

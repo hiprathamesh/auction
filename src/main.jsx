@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { socket } from "./socket";
+import { socket, waitForConnection } from "./socket";
 import { money, getTeam } from "./lib/format";
 import {
   initialRoomCode,
@@ -10,6 +10,9 @@ import {
   markSeatReplaced,
   wasSeatReplaced,
   setRoomUrl,
+  getPendingJoin,
+  prepareJoin,
+  clearPendingJoin,
 } from "./lib/roomSession";
 import { ArenaBrand } from "./components/Brand";
 import { HostControls } from "./components/HostControls";
@@ -177,6 +180,7 @@ function App() {
   const restoreSeat = useRef(() => {});
   const cancelRestore = useRef(() => {});
   const resumeRequested = useRef(false);
+  const seatAction = useRef(null);
   const replacedRoom = useRef(null);
   const [displayName, setDisplayName] = useState("");
   const [identity, setIdentity] = useState(null);
@@ -193,8 +197,10 @@ function App() {
         : "create",
   );
   const [seatOffer, setSeatOffer] = useState(null);
+  const [joinStatus, setJoinStatus] = useState(null);
   const [seatStatus, setSeatStatus] = useState(() =>
     roomCode &&
+    (readRoomSession(roomCode) || getPendingJoin(roomCode)) &&
     !new URLSearchParams(window.location.search).has("identity") &&
     !wasSeatReplaced(roomCode)
       ? "checking"
@@ -295,10 +301,11 @@ function App() {
       setAppOnline(true);
     };
     const findSeat = async (code, currentRequest, fallback) => {
-      const result = await socket
-        .timeout(5000)
-        .emitWithAck("room:findSeat", { code });
-      if (request !== currentRequest) return;
+      const result = await socket.timeout(5000).emitWithAck("room:findSeat", {
+        code,
+        joinToken: getPendingJoin(code),
+      });
+      if (request !== currentRequest || result?.joined) return;
       if (!result?.ok) throw new Error(result?.message);
       finishRestore();
       attachedSeat.current = null;
@@ -312,12 +319,14 @@ function App() {
       desiredRoom.current = code;
       const currentRequest = ++request;
       setSeatOffer(null);
-      setSeatStatus("checking");
       setError("");
       const saved =
         attachedSeat.current?.code === code
           ? attachedSeat.current
           : readRoomSession(code);
+      const checking = Boolean(saved || explicit || getPendingJoin(code));
+      setSeatStatus(checking ? "checking" : null);
+      if (!checking) setAppOnline(socket.connected);
       try {
         if (!saved)
           return await findSeat(
@@ -346,15 +355,23 @@ function App() {
         setError(result.message);
       } catch {
         if (request !== currentRequest) return;
+        if (!checking) {
+          setAppOnline(socket.connected);
+          return;
+        }
         setSeatStatus("retry");
         setAppOnline(socket.connected && !attachedSeat.current);
         setError(
-          "The room couldn’t confirm your seat. Your saved credentials are still here.",
+          saved
+            ? "The room couldn’t confirm your seat. Your saved credentials are still here."
+            : "Couldn’t check for your seat. Try the connection again.",
         );
       }
     };
     cancelRestore.current = () => {
       request++;
+      seatAction.current = null;
+      setJoinStatus(null);
       desiredRoom.current = "";
       resumeRequested.current = false;
       setSeatOffer(null);
@@ -366,6 +383,7 @@ function App() {
       const code = desiredRoom.current;
       if (
         code &&
+        !seatAction.current &&
         (resumeRequested.current ||
           (replacedRoom.current !== code &&
             !wasSeatReplaced(code) &&
@@ -381,9 +399,17 @@ function App() {
     const onDisconnected = (reason) => {
       request++;
       setAppOnline(false);
-      setSeatOffer(null);
       const code = desiredRoom.current;
-      if (code && replacedRoom.current !== code && !wasSeatReplaced(code))
+      if (seatAction.current?.joining) setJoinStatus("connecting");
+      if (
+        !seatAction.current &&
+        code &&
+        (attachedSeat.current ||
+          readRoomSession(code) ||
+          getPendingJoin(code)) &&
+        replacedRoom.current !== code &&
+        !wasSeatReplaced(code)
+      )
         setSeatStatus("checking");
       if (reason === "io server disconnect")
         reconnectTimer = window.setTimeout(() => socket.connect(), 500);
@@ -397,6 +423,8 @@ function App() {
       hostRecoveryToken: recoveryToken,
     }) => {
       request++;
+      seatAction.current = null;
+      setJoinStatus(null);
       roomVersion.current = null;
       desiredRoom.current = code;
       replacedRoom.current = null;
@@ -580,7 +608,16 @@ function App() {
     socket.on("disconnect", onDisconnected);
     const onConnectError = () => {
       const code = desiredRoom.current;
-      if (code && replacedRoom.current !== code && !wasSeatReplaced(code)) {
+      if (
+        code &&
+        !seatAction.current &&
+        (resumeRequested.current ||
+          attachedSeat.current ||
+          readRoomSession(code) ||
+          getPendingJoin(code)) &&
+        replacedRoom.current !== code &&
+        !wasSeatReplaced(code)
+      ) {
         setSeatStatus("retry");
         setError("Trying to reconnect to the room. Your seat is still saved.");
       }
@@ -708,55 +745,101 @@ function App() {
     setError("");
     emitAction("room:create", { name: displayName, teamId });
   };
-  const retrySeat = () => {
+  const retrySeat = async () => {
     const code = roomCode.trim().toUpperCase();
     desiredRoom.current = code;
-    if (socket.connected) restoreSeat.current(code, true);
-    else {
-      resumeRequested.current = true;
-      setSeatStatus("checking");
-      socket.connect();
+    if (socket.connected) return restoreSeat.current(code, true);
+    resumeRequested.current = true;
+    setSeatStatus("checking");
+    try {
+      await waitForConnection();
+    } catch {
+      if (!resumeRequested.current || desiredRoom.current !== code) return;
+      setSeatStatus("retry");
+      setError("Couldn’t reach the server. Try the connection again.");
     }
   };
   const joinRoom = async () => {
+    if (seatAction.current) return;
     const code = roomCode.trim().toUpperCase();
+    if (code.length !== 5) return;
     if (readRoomSession(code)) return retrySeat();
-    if (!socket.connected) return;
+    cancelRestore.current();
     desiredRoom.current = code;
-    setError("");
+    setRoomUrl(code);
+    const action = { joining: true };
+    const payload = {
+      code,
+      name: displayName,
+      teamId,
+      joinToken: prepareJoin(code),
+    };
+    seatAction.current = action;
     try {
-      const result = await socket
-        .timeout(5000)
-        .emitWithAck("room:join", { code, name: displayName, teamId });
-      if (result.seat) setSeatOffer(result.seat);
-      if (!result.ok) {
-        setError(result.message);
-        if (result.code === "ROOM_IDENTITY_REQUIRED") {
-          setIdentity(null);
-          setView("identity");
+      for (let attempt = 0; attempt < 2; attempt++) {
+        let result;
+        try {
+          setJoinStatus(socket.connected ? "joining" : "connecting");
+          await waitForConnection();
+          if (seatAction.current !== action) return;
+          setJoinStatus("joining");
+          result = await socket.timeout(5000).emitWithAck("room:join", payload);
+          if (seatAction.current !== action) return;
+          if (!result || (result.ok && !result.seat))
+            throw new Error("The room did not send a seat.");
+        } catch {
+          if (seatAction.current !== action) return;
+          if (attempt === 0) continue;
+          setError(
+            "The connection was interrupted. Try joining again to continue.",
+          );
+          return;
         }
+        if (seatAction.current !== action) return;
+        if (result.seat) {
+          clearPendingJoin(code);
+          setSeatOffer(result.seat);
+        }
+        if (!result.ok) {
+          if (result.code?.startsWith("ROOM_")) clearPendingJoin(code);
+          setError(
+            result.message ||
+              "The room could not confirm your join. Try again.",
+          );
+          if (result.code === "ROOM_IDENTITY_REQUIRED") {
+            setIdentity(null);
+            setView("identity");
+          }
+        }
+        return;
       }
-    } catch {
-      setError("The join wasn’t confirmed. Try returning to your seat.");
+    } finally {
+      if (seatAction.current === action) {
+        seatAction.current = null;
+        setJoinStatus(null);
+      }
     }
   };
   const recoverSeat = async () => {
-    if (!seatOffer || !socket.connected) return;
+    if (!seatOffer || seatAction.current) return;
     const { code, recoveryId } = seatOffer;
+    const action = { joining: false };
+    seatAction.current = action;
     setSeatStatus("checking");
+    setError("");
     try {
+      await waitForConnection();
+      if (seatAction.current !== action) return;
       const result = await socket
         .timeout(5000)
         .emitWithAck("room:recoverSeat", { code, recoveryId });
-      if (!result.ok) {
-        setSeatOffer(null);
-        setSeatStatus("retry");
-        setError(result.message);
-      }
+      if (!result?.ok) throw new Error(result?.message);
     } catch {
-      setSeatOffer(null);
-      setSeatStatus("retry");
-      setError("Recovery wasn’t confirmed. Check for your saved seat again.");
+      if (seatAction.current !== action) return;
+      seatAction.current = null;
+      retrySeat();
+    } finally {
+      if (seatAction.current === action) seatAction.current = null;
     }
   };
   const recoverHost = () => {
@@ -1198,6 +1281,7 @@ function App() {
             setDisplayName,
             createRoom,
             joinRoom,
+            joinStatus,
             roomCode,
             setRoomCode,
             recoveryInput,
