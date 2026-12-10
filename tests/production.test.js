@@ -99,5 +99,30 @@ test(
       }
       await page.close();
     }
+    const page = await browser.newPage();
+    await page.route("https://analytics.example.invalid/**", (route) =>
+      route.abort("namenotresolved"),
+    );
+    await page.addInitScript(() => {
+      document.addEventListener("DOMContentLoaded", () => {
+        const analytics = document.createElement("script");
+        analytics.type = "module";
+        analytics.src = "https://analytics.example.invalid/beacon.js";
+        analytics.onerror = () => {
+          document.documentElement.dataset.analyticsBlocked = "true";
+        };
+        document.head.appendChild(analytics);
+      });
+    });
+    await page.goto(server.url);
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-analytics-blocked",
+      "true",
+    );
+    await expect(
+      page.getByRole("button", { name: "Join a room" }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(server.url + "/");
+    await page.close();
   },
 );

@@ -622,7 +622,7 @@ if (
     })
     .filter(({ directory }) => fs.existsSync(directory))
     .sort((a, b) => b.modified - a.modified)
-    .slice(0, 2);
+    .slice(0, 3);
   for (const { directory } of recentAssets) {
     app.use(
       "/assets",

@@ -40,9 +40,18 @@
       window.addEventListener(
         "error",
         (event) => {
+          const script = event.target;
           if (
-            event.target instanceof HTMLScriptElement &&
-            event.target.type === "module"
+            !(script instanceof HTMLScriptElement) ||
+            script.type !== "module" ||
+            !script.src
+          )
+            return;
+          const url = new URL(script.src);
+          if (
+            url.origin === window.location.origin &&
+            (url.pathname === "/src/entry.jsx" ||
+              /^\/assets\/index-[\w-]+\.js$/.test(url.pathname))
           )
             recoverPage();
         },
