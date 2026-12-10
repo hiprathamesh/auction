@@ -2959,10 +2959,10 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 86,
-      "batting": 87,
-      "bowling": 85,
-      "fielding": 92,
+      "ovr": 96,
+      "batting": 96,
+      "bowling": 97,
+      "fielding": 95,
       "basePrice": 2.0,
       "preferredBattingPositions": [
         5,
@@ -2971,16 +2971,16 @@
       ],
       "rtmTeamId": "KKR",
       "ratingPrior": {
-        "batting": 88,
-        "bowling": 86
+        "batting": 99,
+        "bowling": 96
       },
       "skills": {
-        "survival": 85,
-        "rotation": 75,
-        "hitting": 96,
-        "prevention": 84,
-        "wickets": 87,
-        "control": 83,
+        "survival": 98,
+        "rotation": 88,
+        "hitting": 99,
+        "prevention": 96,
+        "wickets": 99,
+        "control": 95,
         "battingPhase": "middle",
         "bowlingPhase": "powerplay"
       }
@@ -3103,10 +3103,10 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 82,
-      "batting": 81,
-      "bowling": 81,
-      "fielding": 88,
+      "ovr": 90,
+      "batting": 91,
+      "bowling": 89,
+      "fielding": 95,
       "basePrice": 2.0,
       "preferredBattingPositions": [
         1,
@@ -3116,16 +3116,16 @@
       ],
       "rtmTeamId": "RR",
       "ratingPrior": {
-        "batting": 83,
-        "bowling": 80
+        "batting": 96,
+        "bowling": 89
       },
       "skills": {
-        "survival": 81,
-        "rotation": 82,
-        "hitting": 81,
-        "prevention": 86,
-        "wickets": 77,
-        "control": 78,
+        "survival": 90,
+        "rotation": 92,
+        "hitting": 91,
+        "prevention": 94,
+        "wickets": 85,
+        "control": 85,
         "bowlingPhase": "death"
       }
     },
@@ -3248,10 +3248,10 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 83,
-      "batting": 83,
+      "ovr": 91,
+      "batting": 91,
       "bowling": 40,
-      "fielding": 86,
+      "fielding": 93,
       "basePrice": 2.0,
       "preferredBattingPositions": [
         1,
@@ -3259,13 +3259,13 @@
       ],
       "rtmTeamId": "KKR",
       "ratingPrior": {
-        "batting": 86,
+        "batting": 98,
         "bowling": 40
       },
       "skills": {
-        "survival": 82,
-        "rotation": 78,
-        "hitting": 87,
+        "survival": 90,
+        "rotation": 86,
+        "hitting": 95,
         "prevention": 40,
         "wickets": 40,
         "control": 40,
@@ -3280,10 +3280,10 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 85,
-      "batting": 82,
-      "bowling": 88,
-      "fielding": 87,
+      "ovr": 93,
+      "batting": 91,
+      "bowling": 94,
+      "fielding": 93,
       "basePrice": 2.0,
       "preferredBattingPositions": [
         6,
@@ -3292,16 +3292,16 @@
       ],
       "rtmTeamId": "RR",
       "ratingPrior": {
-        "batting": 78,
-        "bowling": 88
+        "batting": 89,
+        "bowling": 97
       },
       "skills": {
-        "survival": 86,
-        "rotation": 78,
-        "hitting": 82,
-        "prevention": 94,
-        "wickets": 83,
-        "control": 84,
+        "survival": 94,
+        "rotation": 87,
+        "hitting": 91,
+        "prevention": 99,
+        "wickets": 89,
+        "control": 90,
         "battingPhase": "death",
         "bowlingPhase": "death"
       }
@@ -3614,10 +3614,10 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 83,
-      "batting": 84,
-      "bowling": 81,
-      "fielding": 92,
+      "ovr": 92,
+      "batting": 94,
+      "bowling": 90,
+      "fielding": 95,
       "basePrice": 2.0,
       "preferredBattingPositions": [
         3,
@@ -3626,16 +3626,16 @@
       ],
       "rtmTeamId": "RCB",
       "ratingPrior": {
-        "batting": 89,
-        "bowling": 78
+        "batting": 99,
+        "bowling": 83
       },
       "skills": {
-        "survival": 76,
-        "rotation": 76,
-        "hitting": 95,
-        "prevention": 83,
-        "wickets": 79,
-        "control": 82,
+        "survival": 90,
+        "rotation": 90,
+        "hitting": 99,
+        "prevention": 92,
+        "wickets": 88,
+        "control": 91,
         "battingPhase": "death",
         "bowlingPhase": "powerplay"
       }
@@ -4034,24 +4034,24 @@
       "nationality": "Indian",
       "overseas": false,
       "legend": true,
-      "ovr": 84,
+      "ovr": 90,
       "batting": 52,
-      "bowling": 84,
-      "fielding": 84,
+      "bowling": 90,
+      "fielding": 90,
       "basePrice": 2.0,
       "preferredBattingPositions": [],
       "rtmTeamId": "CSK",
       "ratingPrior": {
         "batting": 52,
-        "bowling": 86
+        "bowling": 96
       },
       "skills": {
         "survival": 52,
         "rotation": 52,
         "hitting": 52,
-        "prevention": 85,
-        "wickets": 83,
-        "control": 80,
+        "prevention": 91,
+        "wickets": 89,
+        "control": 86,
         "bowlingPhase": "middle"
       }
     },
@@ -4286,24 +4286,24 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 83,
+      "ovr": 90,
       "batting": 48,
-      "bowling": 83,
-      "fielding": 85,
+      "bowling": 90,
+      "fielding": 90,
       "basePrice": 2.0,
       "preferredBattingPositions": [],
       "rtmTeamId": "MI",
       "ratingPrior": {
         "batting": 48,
-        "bowling": 86
+        "bowling": 97
       },
       "skills": {
         "survival": 48,
         "rotation": 48,
         "hitting": 48,
-        "prevention": 83,
-        "wickets": 85,
-        "control": 77,
+        "prevention": 90,
+        "wickets": 92,
+        "control": 84,
         "bowlingPhase": "death"
       }
     },
@@ -4315,10 +4315,10 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 83,
-      "batting": 81,
-      "bowling": 85,
-      "fielding": 87,
+      "ovr": 91,
+      "batting": 90,
+      "bowling": 91,
+      "fielding": 93,
       "basePrice": 2.0,
       "preferredBattingPositions": [
         3,
@@ -4327,16 +4327,16 @@
       ],
       "rtmTeamId": "CSK",
       "ratingPrior": {
-        "batting": 84,
-        "bowling": 85
+        "batting": 94,
+        "bowling": 91
       },
       "skills": {
-        "survival": 79,
-        "rotation": 73,
-        "hitting": 87,
-        "prevention": 89,
-        "wickets": 79,
-        "control": 85,
+        "survival": 88,
+        "rotation": 82,
+        "hitting": 96,
+        "prevention": 95,
+        "wickets": 85,
+        "control": 91,
         "battingPhase": "death",
         "bowlingPhase": "middle"
       }
@@ -4571,24 +4571,24 @@
       "nationality": "Indian",
       "overseas": false,
       "legend": true,
-      "ovr": 87,
+      "ovr": 92,
       "batting": 55,
-      "bowling": 87,
-      "fielding": 86,
+      "bowling": 92,
+      "fielding": 90,
       "basePrice": 2.0,
       "preferredBattingPositions": [],
       "rtmTeamId": "KKR",
       "ratingPrior": {
         "batting": 58,
-        "bowling": 89
+        "bowling": 97
       },
       "skills": {
         "survival": 52,
         "rotation": 55,
         "hitting": 57,
-        "prevention": 86,
-        "wickets": 87,
-        "control": 88,
+        "prevention": 91,
+        "wickets": 93,
+        "control": 94,
         "bowlingPhase": "death"
       }
     },

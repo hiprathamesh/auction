@@ -83,7 +83,7 @@ npm audit
 npm run analyze:simulation -- 5000
 ```
 
-The tests use isolated loopback servers, simulated seasons, and a headless browser. If a local Chromium/Chrome installation is unavailable, install Playwright's browser with `npx playwright install chromium`. The simulation analysis compares identical teams using repeatable seeds and reports pre-super-over ties. GitHub Actions runs the checks on Windows and Linux. The scoped `minimatch` override in `package.json` supplies the patched version to ESLint until its dependency range catches up.
+The tests use isolated loopback servers, simulated seasons, and a headless browser. If a local Chromium/Chrome installation is unavailable, install Playwright's browser with `npx playwright install chromium`. The simulation analysis compares identical teams using repeatable seeds and reports pre-super-over ties. GitHub Actions runs the checks on Windows and Linux. The scoped `ws` override in `package.json` supplies a patched WebSocket release to Engine.IO Client while its dependency range remains on `~8.21.0`.
 
 ## Game rules
 
@@ -103,7 +103,7 @@ The tests use isolated loopback servers, simulated seasons, and a headless brows
 
 `data/auction_players_list.txt` defines the active pool and auction-set order. `data/players.json` is the runtime database. Ratings, base prices, roles, and nationality flags are game-balancing estimates. Franchise RTM associations are used for in-progress auctions saved before season-based RTM.
 
-Manual role, price, preferred position, RTM, and portrait changes belong in `data/player-overrides.json`, keyed by player ID. The batting and bowling ratings there serve as starting estimates. An optional `battingBoost` adds points to survival, rotation, and hitting after the simulation profile is applied. The simulation profiles use [Cricsheet IPL delivery data](https://cricsheet.org/downloads/) and [Cricsheet player identifiers](https://cricsheet.org/register/) under the Open Data Commons Attribution License. Active estimates use 2023–25 IPL data where available, and legends use a three-season IPL peak. Players with sparse data rely more on role estimates. To regenerate the profile file, run `python scripts/build_simulation_ratings.py <IPL JSON zip> <People CSV>`. After updating the source list, profiles, or overrides, regenerate the runtime database:
+Manual role, price, preferred position, RTM, and portrait changes belong in `data/player-overrides.json`, keyed by player ID. The batting and bowling ratings there serve as starting estimates. After applying the simulation profile, `battingBoost` adds points to survival, rotation, and hitting, and `bowlingBoost` adds points to prevention, wickets, and control. The simulation profiles use [Cricsheet IPL delivery data](https://cricsheet.org/downloads/) and [Cricsheet player identifiers](https://cricsheet.org/register/) under the Open Data Commons Attribution License. Active estimates use 2023–25 IPL data where available, and legends use a three-season IPL peak. Players with sparse data rely more on role estimates. To regenerate the profile file, run `python scripts/build_simulation_ratings.py <IPL JSON zip> <People CSV>`. After updating the source list, profiles, or overrides, regenerate the runtime database:
 
 ```powershell
 python scripts/build_player_db.py

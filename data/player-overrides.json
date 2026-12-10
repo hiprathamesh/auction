@@ -1927,5 +1927,37 @@
       "sourceUrl": "https://www.cricbuzz.com/profiles/74/parthiv-patel",
       "author": "Cricbuzz"
     }
+  },
+  "andre-russell": {
+    "battingBoost": 10,
+    "bowlingBoost": 8
+  },
+  "ben-stokes": {
+    "battingBoost": 4,
+    "bowlingBoost": 3
+  },
+  "chris-lynn": {
+    "battingBoost": 4
+  },
+  "chris-morris": {
+    "battingBoost": 3,
+    "bowlingBoost": 3
+  },
+  "glenn-maxwell": {
+    "battingBoost": 11,
+    "bowlingBoost": 7
+  },
+  "lakshmipathy-balaji": {
+    "bowlingBoost": 2
+  },
+  "mitchell-mcclenaghan": {
+    "bowlingBoost": 3
+  },
+  "moeen-ali": {
+    "battingBoost": 4,
+    "bowlingBoost": 3
+  },
+  "piyush-chawla": {
+    "bowlingBoost": 3
   }
 }

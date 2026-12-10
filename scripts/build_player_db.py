@@ -147,16 +147,15 @@ legends = [
     ('Sourav Ganguly', 'Marquee Set 1', BAT, 'Indian', 97, 98, 71, 93),
     ('Dwayne Smith', 'Marquee Set 1', AR, 'Overseas', 96, 98, 88, 94),
     ('Parthiv Patel', 'Marquee Set 1', WK, 'Indian', 95, 97, 42, 96),
-    # Keep the marquee price tier and calibrate the skill priors against IPL role peers.
-    ('Andre Russell', 'Marquee Set 1', AR, 'Overseas', 98, 88, 86, 92),
-    ('Ben Stokes', 'Marquee Set 1', AR, 'Overseas', 96, 83, 80, 88),
-    ('Chris Lynn', 'Marquee Set 1', BAT, 'Overseas', 96, 86, 40, 86),
-    ('Chris Morris', 'Marquee Set 1', AR, 'Overseas', 96, 78, 88, 87),
-    ('Glenn Maxwell', 'Marquee Set 1', AR, 'Overseas', 97, 89, 78, 92),
-    ('Lakshmipathy Balaji', 'Marquee Set 1', BOWL, 'Indian', 95, 52, 86, 84),
-    ('Mitchell McClenaghan', 'Marquee Set 1', BOWL, 'Overseas', 95, 48, 86, 85),
-    ('Moeen Ali', 'Marquee Set 1', AR, 'Overseas', 96, 84, 85, 87),
-    ('Piyush Chawla', 'Marquee Set 1', BOWL, 'Indian', 95, 58, 89, 86),
+    ('Andre Russell', 'Marquee Set 1', AR, 'Overseas', 98, 99, 96, 95),
+    ('Ben Stokes', 'Marquee Set 1', AR, 'Overseas', 96, 96, 89, 95),
+    ('Chris Lynn', 'Marquee Set 1', BAT, 'Overseas', 96, 98, 40, 93),
+    ('Chris Morris', 'Marquee Set 1', AR, 'Overseas', 96, 89, 97, 93),
+    ('Glenn Maxwell', 'Marquee Set 1', AR, 'Overseas', 97, 99, 83, 95),
+    ('Lakshmipathy Balaji', 'Marquee Set 1', BOWL, 'Indian', 95, 52, 96, 90),
+    ('Mitchell McClenaghan', 'Marquee Set 1', BOWL, 'Overseas', 95, 48, 97, 90),
+    ('Moeen Ali', 'Marquee Set 1', AR, 'Overseas', 96, 94, 91, 93),
+    ('Piyush Chawla', 'Marquee Set 1', BOWL, 'Indian', 95, 58, 97, 90),
 ]
 for name, st, role, nationality, ovr, bat, bowl, field in legends:
     players.append({'name':name,'set':st,'legend':True,'role':role,'nationality':nationality,'ovr':ovr,'batting':bat,'bowling':bowl,'fielding':field})
@@ -488,15 +487,15 @@ for p in players:
         bowling_prior = min(44, bowling_prior)
     if role == AR and profile.get('bowlBalls', 0) < 120:
         bowling_prior = min(70, bowling_prior)
-    skills = {
-        key: profile.get(key, batting_prior if key in ('survival', 'rotation', 'hitting') else bowling_prior)
-        for key in ('survival', 'rotation', 'hitting', 'prevention', 'wickets', 'control')
-    }
-    batting_boost = old.get('battingBoost', 0)
-    if type(batting_boost) is not int or not 0 <= batting_boost <= 99:
-        raise ValueError(f'Invalid battingBoost override for {name}')
-    for key in ('survival', 'rotation', 'hitting'):
-        skills[key] = min(99, skills[key] + batting_boost)
+    skills = {}
+    for boost_key, prior, skill_names in (
+        ('battingBoost', batting_prior, ('survival', 'rotation', 'hitting')),
+        ('bowlingBoost', bowling_prior, ('prevention', 'wickets', 'control')),
+    ):
+        boost = old.get(boost_key, 0)
+        if type(boost) is not int or not 0 <= boost <= 99:
+            raise ValueError(f'Invalid {boost_key} override for {name}')
+        skills.update({key: min(99, profile.get(key, prior) + boost) for key in skill_names})
     for key in ('battingPhase', 'bowlingPhase'):
         if key in profile:
             skills[key] = profile[key]
