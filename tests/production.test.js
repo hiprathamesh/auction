@@ -104,6 +104,7 @@ test(
       route.abort("namenotresolved"),
     );
     await page.addInitScript(() => {
+      const { document } = globalThis;
       document.addEventListener("DOMContentLoaded", () => {
         const analytics = document.createElement("script");
         analytics.type = "module";
