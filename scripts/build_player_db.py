@@ -147,6 +147,15 @@ legends = [
     ('Sourav Ganguly', 'Marquee Set 1', BAT, 'Indian', 97, 98, 71, 93),
     ('Dwayne Smith', 'Marquee Set 1', AR, 'Overseas', 96, 98, 88, 94),
     ('Parthiv Patel', 'Marquee Set 1', WK, 'Indian', 95, 97, 42, 96),
+    ('Andre Russell', 'Marquee Set 1', AR, 'Overseas', 98, 99, 96, 95),
+    ('Ben Stokes', 'Marquee Set 1', AR, 'Overseas', 96, 96, 89, 95),
+    ('Chris Lynn', 'Marquee Set 1', BAT, 'Overseas', 96, 98, 40, 93),
+    ('Chris Morris', 'Marquee Set 1', AR, 'Overseas', 96, 89, 97, 93),
+    ('Glenn Maxwell', 'Marquee Set 1', AR, 'Overseas', 97, 99, 83, 95),
+    ('Lakshmipathy Balaji', 'Marquee Set 1', BOWL, 'Indian', 95, 52, 96, 90),
+    ('Mitchell McClenaghan', 'Marquee Set 1', BOWL, 'Overseas', 95, 48, 97, 90),
+    ('Moeen Ali', 'Marquee Set 1', AR, 'Overseas', 96, 94, 91, 93),
+    ('Piyush Chawla', 'Marquee Set 1', BOWL, 'Indian', 95, 58, 97, 90),
 ]
 for name, st, role, nationality, ovr, bat, bowl, field in legends:
     players.append({'name':name,'set':st,'legend':True,'role':role,'nationality':nationality,'ovr':ovr,'batting':bat,'bowling':bowl,'fielding':field})
@@ -192,6 +201,9 @@ preferred_position_overrides = {
     'Faf du Plessis': [1, 2],
     'Dwayne Smith': [1, 2, 3], 'Lendl Simmons': [1, 2, 3],
     'Parthiv Patel': [1, 2, 3], 'Sourav Ganguly': [1, 2, 3],
+    'Andre Russell': [5, 6, 7], 'Ben Stokes': [1, 2, 4, 5],
+    'Chris Lynn': [1, 2], 'Chris Morris': [6, 7, 8],
+    'Glenn Maxwell': [3, 4, 5], 'Moeen Ali': [3, 4, 5],
 }
 
 def default_preferred_positions(name, role, auction_set):
@@ -291,6 +303,9 @@ rtm_team_overrides = {
     'Kyle Jamieson': 'RCB', 'Lungisani Ngidi': 'CSK', 'Mustafizur Rahman': 'CSK',
     'Umesh Yadav': 'KKR', 'Kumar Kartikeya Singh': 'MI',
     # Legends: choose the most strongly associated current franchise/successor.
+    'Andre Russell': 'KKR', 'Ben Stokes': 'RR', 'Chris Lynn': 'KKR',
+    'Chris Morris': 'RR', 'Glenn Maxwell': 'RCB', 'Lakshmipathy Balaji': 'CSK',
+    'Mitchell McClenaghan': 'MI', 'Moeen Ali': 'CSK', 'Piyush Chawla': 'KKR',
     'AB de Villiers': 'RCB', 'Adam Gilchrist': 'SRH', 'Ambati Rayudu': 'CSK',
     'Amit Mishra': 'DC', 'Andrew Symonds': 'SRH', 'Anil Kumble': 'RCB',
     'Ashish Nehra': 'SRH', 'Brendon McCullum': 'KKR', 'Brett Lee': 'KKR',
