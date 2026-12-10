@@ -37,5 +37,9 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm test
+        if: runner.os != 'Windows'
+      # Limit concurrent browser and server test processes on the Windows runner.
+      - run: npm test -- --test-concurrency=2
+        if: runner.os == 'Windows'
       - run: npm run build
       - run: npm audit --audit-level=moderate

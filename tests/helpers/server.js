@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { io } = require("socket.io-client");
 
+const SERVER_START_TIMEOUT_MS = 15_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function nextEvent(socket, name, predicate = () => true, timeoutMs = 2000) {
@@ -61,7 +62,7 @@ async function startServer(t, extraEnv = {}) {
   });
   t.after(async () => {
     sockets.forEach((socket) => socket.disconnect());
-    if (child.exitCode === null && child.signalCode === null) {
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
       const exited = once(child, "exit");
       child.kill();
       await exited;
@@ -70,22 +71,33 @@ async function startServer(t, extraEnv = {}) {
       fs.rmSync(dataDir, { recursive: true, force: true });
   });
   const port = await new Promise((resolve, reject) => {
-    const timeout = setTimeout(
-      () => reject(new Error(`Server failed to start: ${stderr}`)),
-      5000,
-    );
     let output = "";
+    const timeout = setTimeout(() => {
+      reject(
+        new Error(
+          `Test server did not report a port within ${SERVER_START_TIMEOUT_MS} ms.\n${output}${stderr}`,
+        ),
+      );
+    }, SERVER_START_TIMEOUT_MS);
     child.stdout.on("data", (chunk) => {
       output += chunk.toString();
-      const match = output.match(/TEST_PORT:(\d+)/);
+      const match = output.match(/^TEST_PORT:(\d+)\r?\n/m);
       if (match) {
         clearTimeout(timeout);
         resolve(Number(match[1]));
       }
     });
-    child.once("exit", (code) => {
+    child.once("error", (error) => {
       clearTimeout(timeout);
-      reject(new Error(`Server exited ${code}: ${stderr}`));
+      reject(error);
+    });
+    child.once("close", (code, signal) => {
+      clearTimeout(timeout);
+      reject(
+        new Error(
+          `Test server exited (${signal ?? code}).\n${output}${stderr}`,
+        ),
+      );
     });
   });
   const url = `http://127.0.0.1:${port}`;
