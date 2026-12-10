@@ -147,15 +147,16 @@ legends = [
     ('Sourav Ganguly', 'Marquee Set 1', BAT, 'Indian', 97, 98, 71, 93),
     ('Dwayne Smith', 'Marquee Set 1', AR, 'Overseas', 96, 98, 88, 94),
     ('Parthiv Patel', 'Marquee Set 1', WK, 'Indian', 95, 97, 42, 96),
-    ('Andre Russell', 'Marquee Set 1', AR, 'Overseas', 98, 99, 96, 95),
-    ('Ben Stokes', 'Marquee Set 1', AR, 'Overseas', 96, 96, 89, 95),
-    ('Chris Lynn', 'Marquee Set 1', BAT, 'Overseas', 96, 98, 40, 93),
-    ('Chris Morris', 'Marquee Set 1', AR, 'Overseas', 96, 89, 97, 93),
-    ('Glenn Maxwell', 'Marquee Set 1', AR, 'Overseas', 97, 99, 83, 95),
-    ('Lakshmipathy Balaji', 'Marquee Set 1', BOWL, 'Indian', 95, 52, 96, 90),
-    ('Mitchell McClenaghan', 'Marquee Set 1', BOWL, 'Overseas', 95, 48, 97, 90),
-    ('Moeen Ali', 'Marquee Set 1', AR, 'Overseas', 96, 94, 91, 93),
-    ('Piyush Chawla', 'Marquee Set 1', BOWL, 'Indian', 95, 58, 97, 90),
+    # Keep the marquee price tier and calibrate the skill priors against IPL role peers.
+    ('Andre Russell', 'Marquee Set 1', AR, 'Overseas', 98, 88, 86, 92),
+    ('Ben Stokes', 'Marquee Set 1', AR, 'Overseas', 96, 83, 80, 88),
+    ('Chris Lynn', 'Marquee Set 1', BAT, 'Overseas', 96, 86, 40, 86),
+    ('Chris Morris', 'Marquee Set 1', AR, 'Overseas', 96, 78, 88, 87),
+    ('Glenn Maxwell', 'Marquee Set 1', AR, 'Overseas', 97, 89, 78, 92),
+    ('Lakshmipathy Balaji', 'Marquee Set 1', BOWL, 'Indian', 95, 52, 86, 84),
+    ('Mitchell McClenaghan', 'Marquee Set 1', BOWL, 'Overseas', 95, 48, 86, 85),
+    ('Moeen Ali', 'Marquee Set 1', AR, 'Overseas', 96, 84, 85, 87),
+    ('Piyush Chawla', 'Marquee Set 1', BOWL, 'Indian', 95, 58, 89, 86),
 ]
 for name, st, role, nationality, ovr, bat, bowl, field in legends:
     players.append({'name':name,'set':st,'legend':True,'role':role,'nationality':nationality,'ovr':ovr,'batting':bat,'bowling':bowl,'fielding':field})

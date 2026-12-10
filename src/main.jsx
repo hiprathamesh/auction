@@ -182,7 +182,7 @@ function App() {
   const [identity, setIdentity] = useState(null);
   const [identifiedSeat, setIdentifiedSeat] = useState(false);
   const [teamId, setTeamId] = useState("MI");
-  const [playerCount, setPlayerCount] = useState(null);
+  const [playerPool, setPlayerPool] = useState(null);
   const [hostRecoveryToken, setHostRecoveryToken] = useState("");
   const [recoveryInput, setRecoveryInput] = useState("");
   const [view, setView] = useState(
@@ -669,7 +669,7 @@ function App() {
     fetch("/api/players/count", { signal: controller.signal })
       .then((response) => (response.ok ? response.json() : null))
       .then((result) => {
-        if (Number.isInteger(result?.count)) setPlayerCount(result.count);
+        if (Number.isInteger(result?.count)) setPlayerPool(result);
       })
       .catch(() => {});
     return () => controller.abort();
@@ -1187,7 +1187,7 @@ function App() {
       {!room && (
         <LandingScreen
           {...{
-            playerCount,
+            playerCount: playerPool?.count,
             view,
             setView: (next) => {
               cancelRestore.current();
@@ -1229,6 +1229,7 @@ function App() {
           {...{
             copyInvite,
             shareCopied,
+            legendCount: playerPool?.legends,
             room,
             meId,
             isHost,

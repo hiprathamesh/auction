@@ -72,6 +72,12 @@ test(
     await host.getByRole("button", { name: "Chennai Super Kings" }).click();
     await host.getByRole("button", { name: "Create private room" }).click();
     await expect(host.getByText("Host recovery and transfer")).toBeVisible();
+    const legendCount = database.players.filter(
+      (player) => player.legend,
+    ).length;
+    await expect(
+      host.getByText(`Add ${legendCount} optional players in Marquee Set 1`),
+    ).toBeVisible();
     await expect(
       host.getByRole("button", { name: "Only allow identified users" }),
     ).toHaveCount(0);
