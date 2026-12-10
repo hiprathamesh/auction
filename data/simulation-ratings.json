@@ -182,6 +182,24 @@
       2020
     ]
   },
+  "andre-russell": {
+    "batBalls": 283,
+    "battingPhase": "middle",
+    "bowlBalls": 463,
+    "bowlingPhase": "powerplay",
+    "control": 87,
+    "hitting": 99,
+    "id": "bbd41817",
+    "prevention": 88,
+    "rotation": 78,
+    "survival": 88,
+    "wickets": 91,
+    "years": [
+      2015,
+      2016,
+      2017
+    ]
+  },
   "andrew-symonds": {
     "batBalls": 607,
     "battingPhase": "middle",
@@ -483,6 +501,23 @@
       2025
     ]
   },
+  "ben-stokes": {
+    "batBalls": 221,
+    "bowlBalls": 264,
+    "bowlingPhase": "death",
+    "control": 82,
+    "hitting": 87,
+    "id": "e087956b",
+    "prevention": 91,
+    "rotation": 88,
+    "survival": 86,
+    "wickets": 82,
+    "years": [
+      2015,
+      2016,
+      2017
+    ]
+  },
   "bhuvneshwar-kumar": {
     "batBalls": 101,
     "bowlBalls": 960,
@@ -576,6 +611,38 @@
       2011,
       2012,
       2013
+    ]
+  },
+  "chris-lynn": {
+    "batBalls": 826,
+    "battingPhase": "powerplay",
+    "bowlBalls": 0,
+    "hitting": 91,
+    "id": "45eda7c8",
+    "rotation": 82,
+    "survival": 86,
+    "years": [
+      2017,
+      2018,
+      2019
+    ]
+  },
+  "chris-morris": {
+    "batBalls": 248,
+    "battingPhase": "death",
+    "bowlBalls": 702,
+    "bowlingPhase": "death",
+    "control": 87,
+    "hitting": 88,
+    "id": "fb66ce1f",
+    "prevention": 97,
+    "rotation": 84,
+    "survival": 91,
+    "wickets": 86,
+    "years": [
+      2015,
+      2016,
+      2017
     ]
   },
   "corbin-bosch": {
@@ -896,6 +963,24 @@
       2023,
       2024,
       2025
+    ]
+  },
+  "glenn-maxwell": {
+    "batBalls": 438,
+    "battingPhase": "death",
+    "bowlBalls": 302,
+    "bowlingPhase": "powerplay",
+    "control": 84,
+    "hitting": 98,
+    "id": "b681e71e",
+    "prevention": 85,
+    "rotation": 79,
+    "survival": 79,
+    "wickets": 81,
+    "years": [
+      2022,
+      2023,
+      2024
     ]
   },
   "glenn-phillips": {
@@ -1531,6 +1616,20 @@
       2025
     ]
   },
+  "lakshmipathy-balaji": {
+    "batBalls": 13,
+    "bowlBalls": 684,
+    "bowlingPhase": "middle",
+    "control": 84,
+    "id": "b2b50355",
+    "prevention": 89,
+    "wickets": 87,
+    "years": [
+      2012,
+      2013,
+      2014
+    ]
+  },
   "lendl-simmons": {
     "batBalls": 290,
     "battingPhase": "powerplay",
@@ -1863,6 +1962,20 @@
       2025
     ]
   },
+  "mitchell-mcclenaghan": {
+    "batBalls": 29,
+    "bowlBalls": 602,
+    "bowlingPhase": "death",
+    "control": 81,
+    "id": "51a3c5ef",
+    "prevention": 87,
+    "wickets": 89,
+    "years": [
+      2014,
+      2015,
+      2016
+    ]
+  },
   "mitchell-owen": {
     "batBalls": 2,
     "bowlBalls": 0,
@@ -1901,6 +2014,24 @@
       2023,
       2024,
       2025
+    ]
+  },
+  "moeen-ali": {
+    "batBalls": 409,
+    "battingPhase": "death",
+    "bowlBalls": 332,
+    "bowlingPhase": "middle",
+    "control": 88,
+    "hitting": 92,
+    "id": "bb351c23",
+    "prevention": 92,
+    "rotation": 78,
+    "survival": 84,
+    "wickets": 82,
+    "years": [
+      2019,
+      2020,
+      2021
     ]
   },
   "mohammad-shami": {
@@ -2249,6 +2380,23 @@
       2023,
       2024,
       2025
+    ]
+  },
+  "piyush-chawla": {
+    "batBalls": 92,
+    "bowlBalls": 659,
+    "bowlingPhase": "death",
+    "control": 91,
+    "hitting": 57,
+    "id": "98ae73b1",
+    "prevention": 88,
+    "rotation": 55,
+    "survival": 52,
+    "wickets": 90,
+    "years": [
+      2014,
+      2015,
+      2016
     ]
   },
   "pragyan-ojha": {

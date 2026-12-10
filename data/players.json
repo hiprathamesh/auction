@@ -2952,6 +2952,40 @@
       }
     },
     {
+      "id": "andre-russell",
+      "name": "Andre Russell",
+      "set": "Marquee Set 1",
+      "role": "All-rounder",
+      "nationality": "Overseas",
+      "overseas": true,
+      "legend": true,
+      "ovr": 96,
+      "batting": 96,
+      "bowling": 97,
+      "fielding": 95,
+      "basePrice": 2.0,
+      "preferredBattingPositions": [
+        5,
+        6,
+        7
+      ],
+      "rtmTeamId": "KKR",
+      "ratingPrior": {
+        "batting": 99,
+        "bowling": 96
+      },
+      "skills": {
+        "survival": 98,
+        "rotation": 88,
+        "hitting": 99,
+        "prevention": 96,
+        "wickets": 99,
+        "control": 95,
+        "battingPhase": "middle",
+        "bowlingPhase": "powerplay"
+      }
+    },
+    {
       "id": "andrew-symonds",
       "name": "Andrew Symonds",
       "set": "Marquee Set 1",
@@ -3058,6 +3092,40 @@
         "prevention": 93,
         "wickets": 90,
         "control": 84,
+        "bowlingPhase": "death"
+      }
+    },
+    {
+      "id": "ben-stokes",
+      "name": "Ben Stokes",
+      "set": "Marquee Set 1",
+      "role": "All-rounder",
+      "nationality": "Overseas",
+      "overseas": true,
+      "legend": true,
+      "ovr": 90,
+      "batting": 91,
+      "bowling": 89,
+      "fielding": 95,
+      "basePrice": 2.0,
+      "preferredBattingPositions": [
+        1,
+        2,
+        4,
+        5
+      ],
+      "rtmTeamId": "RR",
+      "ratingPrior": {
+        "batting": 96,
+        "bowling": 89
+      },
+      "skills": {
+        "survival": 90,
+        "rotation": 92,
+        "hitting": 91,
+        "prevention": 94,
+        "wickets": 85,
+        "control": 85,
         "bowlingPhase": "death"
       }
     },
@@ -3170,6 +3238,72 @@
         "wickets": 64,
         "control": 64,
         "battingPhase": "middle"
+      }
+    },
+    {
+      "id": "chris-lynn",
+      "name": "Chris Lynn",
+      "set": "Marquee Set 1",
+      "role": "Batter",
+      "nationality": "Overseas",
+      "overseas": true,
+      "legend": true,
+      "ovr": 91,
+      "batting": 91,
+      "bowling": 40,
+      "fielding": 93,
+      "basePrice": 2.0,
+      "preferredBattingPositions": [
+        1,
+        2
+      ],
+      "rtmTeamId": "KKR",
+      "ratingPrior": {
+        "batting": 98,
+        "bowling": 40
+      },
+      "skills": {
+        "survival": 90,
+        "rotation": 86,
+        "hitting": 95,
+        "prevention": 40,
+        "wickets": 40,
+        "control": 40,
+        "battingPhase": "powerplay"
+      }
+    },
+    {
+      "id": "chris-morris",
+      "name": "Chris Morris",
+      "set": "Marquee Set 1",
+      "role": "All-rounder",
+      "nationality": "Overseas",
+      "overseas": true,
+      "legend": true,
+      "ovr": 93,
+      "batting": 91,
+      "bowling": 94,
+      "fielding": 93,
+      "basePrice": 2.0,
+      "preferredBattingPositions": [
+        6,
+        7,
+        8
+      ],
+      "rtmTeamId": "RR",
+      "ratingPrior": {
+        "batting": 89,
+        "bowling": 97
+      },
+      "skills": {
+        "survival": 94,
+        "rotation": 87,
+        "hitting": 91,
+        "prevention": 99,
+        "wickets": 89,
+        "control": 90,
+        "battingPhase": "death",
+        "bowlingPhase": "death"
       }
     },
     {
@@ -3470,6 +3604,40 @@
         "wickets": 44,
         "control": 44,
         "battingPhase": "powerplay"
+      }
+    },
+    {
+      "id": "glenn-maxwell",
+      "name": "Glenn Maxwell",
+      "set": "Marquee Set 1",
+      "role": "All-rounder",
+      "nationality": "Overseas",
+      "overseas": true,
+      "legend": true,
+      "ovr": 92,
+      "batting": 94,
+      "bowling": 90,
+      "fielding": 95,
+      "basePrice": 2.0,
+      "preferredBattingPositions": [
+        3,
+        4,
+        5
+      ],
+      "rtmTeamId": "RCB",
+      "ratingPrior": {
+        "batting": 99,
+        "bowling": 83
+      },
+      "skills": {
+        "survival": 90,
+        "rotation": 90,
+        "hitting": 99,
+        "prevention": 92,
+        "wickets": 88,
+        "control": 91,
+        "battingPhase": "death",
+        "bowlingPhase": "powerplay"
       }
     },
     {
@@ -3859,6 +4027,35 @@
       }
     },
     {
+      "id": "lakshmipathy-balaji",
+      "name": "Lakshmipathy Balaji",
+      "set": "Marquee Set 1",
+      "role": "Bowler",
+      "nationality": "Indian",
+      "overseas": false,
+      "legend": true,
+      "ovr": 90,
+      "batting": 52,
+      "bowling": 90,
+      "fielding": 90,
+      "basePrice": 2.0,
+      "preferredBattingPositions": [],
+      "rtmTeamId": "CSK",
+      "ratingPrior": {
+        "batting": 52,
+        "bowling": 96
+      },
+      "skills": {
+        "survival": 52,
+        "rotation": 52,
+        "hitting": 52,
+        "prevention": 91,
+        "wickets": 89,
+        "control": 86,
+        "bowlingPhase": "middle"
+      }
+    },
+    {
       "id": "lasith-malinga",
       "name": "Lasith Malinga",
       "set": "Marquee Set 1",
@@ -4082,6 +4279,69 @@
       }
     },
     {
+      "id": "mitchell-mcclenaghan",
+      "name": "Mitchell McClenaghan",
+      "set": "Marquee Set 1",
+      "role": "Bowler",
+      "nationality": "Overseas",
+      "overseas": true,
+      "legend": true,
+      "ovr": 90,
+      "batting": 48,
+      "bowling": 90,
+      "fielding": 90,
+      "basePrice": 2.0,
+      "preferredBattingPositions": [],
+      "rtmTeamId": "MI",
+      "ratingPrior": {
+        "batting": 48,
+        "bowling": 97
+      },
+      "skills": {
+        "survival": 48,
+        "rotation": 48,
+        "hitting": 48,
+        "prevention": 90,
+        "wickets": 92,
+        "control": 84,
+        "bowlingPhase": "death"
+      }
+    },
+    {
+      "id": "moeen-ali",
+      "name": "Moeen Ali",
+      "set": "Marquee Set 1",
+      "role": "All-rounder",
+      "nationality": "Overseas",
+      "overseas": true,
+      "legend": true,
+      "ovr": 91,
+      "batting": 90,
+      "bowling": 91,
+      "fielding": 93,
+      "basePrice": 2.0,
+      "preferredBattingPositions": [
+        3,
+        4,
+        5
+      ],
+      "rtmTeamId": "CSK",
+      "ratingPrior": {
+        "batting": 94,
+        "bowling": 91
+      },
+      "skills": {
+        "survival": 88,
+        "rotation": 82,
+        "hitting": 96,
+        "prevention": 95,
+        "wickets": 85,
+        "control": 91,
+        "battingPhase": "death",
+        "bowlingPhase": "middle"
+      }
+    },
+    {
       "id": "morne-morkel",
       "name": "Morne Morkel",
       "set": "Marquee Set 1",
@@ -4301,6 +4561,35 @@
         "wickets": 42,
         "control": 42,
         "battingPhase": "powerplay"
+      }
+    },
+    {
+      "id": "piyush-chawla",
+      "name": "Piyush Chawla",
+      "set": "Marquee Set 1",
+      "role": "Bowler",
+      "nationality": "Indian",
+      "overseas": false,
+      "legend": true,
+      "ovr": 92,
+      "batting": 55,
+      "bowling": 92,
+      "fielding": 90,
+      "basePrice": 2.0,
+      "preferredBattingPositions": [],
+      "rtmTeamId": "KKR",
+      "ratingPrior": {
+        "batting": 58,
+        "bowling": 97
+      },
+      "skills": {
+        "survival": 52,
+        "rotation": 55,
+        "hitting": 57,
+        "prevention": 91,
+        "wickets": 93,
+        "control": 94,
+        "bowlingPhase": "death"
       }
     },
     {

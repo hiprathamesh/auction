@@ -63,6 +63,7 @@ export function LobbyScreen(props) {
   const {
     copyInvite,
     shareCopied,
+    legendCount,
     room,
     meId,
     isHost,
@@ -297,15 +298,18 @@ export function LobbyScreen(props) {
               </div>
               <div className="setting-row">
                 <div>
-                  <strong>Retired IPL legends</strong>
-                  <p>Add 59 boosted legends in Marquee Set 1</p>
+                  <strong>IPL legends</strong>
+                  <p>
+                    Add {Number.isInteger(legendCount) && `${legendCount} `}
+                    optional players in Marquee Set 1
+                  </p>
                 </div>
                 <button
                   className={`toggle ${room.settings.includeLegends ? "on" : ""}`}
                   onClick={() =>
                     setSetting("includeLegends", !room.settings.includeLegends)
                   }
-                  aria-label="Toggle retired legends"
+                  aria-label="Toggle IPL legends"
                 >
                   <i />
                 </button>
