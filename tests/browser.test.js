@@ -236,6 +236,7 @@ test(
       .locator(".bid-multiplier-button")
       .filter({ hasText: "×10" })
       .click();
+    await expect(friend.locator(".timer-orb strong")).toHaveText(/^(9|10)$/);
     await expect(host.locator(".bid-feedback")).toContainText("accepted for");
     assert.equal(interruptedBid, true);
     assert.equal(queriedReceipt, true);
@@ -251,21 +252,21 @@ test(
       ).replace(/[^\d.]/g, ""),
     );
     assert.equal(accepted, openingAmount(10));
-    await expect(host.locator(".timer-orb strong")).toHaveText(/^(9|10)$/);
-    await expect(friend.locator(".timer-orb strong")).toHaveText(/^(9|10)$/);
     await expect(friend.locator(".timer-orb strong")).toHaveText(/^[1-6]$/, {
       timeout: 7000,
     });
     await expect.poll(() => friendUpgraded).toBe(true);
     await friend.locator(".bid-button").click();
-    await expect(friend.locator(".bid-button")).toHaveText("BID PENDING…");
+    await Promise.all([
+      expect(friend.locator(".bid-button")).toHaveText("BID PENDING…"),
+      expect(host.locator(".timer-orb strong")).toHaveText(/^(9|10)$/),
+      expect(friend.locator(".timer-orb strong")).toHaveText(/^(9|10)$/),
+    ]);
     await expect(friend.locator(".bid-feedback")).toContainText("accepted for");
     assert.equal(droppedBidAck, true);
     assert.equal(bidAttempts.length, 2);
     assert.equal(bidAttempts[1], bidAttempts[0]);
     await expect(friend.locator(".bid-button")).toContainText("HIGHEST BIDDER");
-    await expect(host.locator(".timer-orb strong")).toHaveText(/^(9|10)$/);
-    await expect(friend.locator(".timer-orb strong")).toHaveText(/^(9|10)$/);
     if (process.env.AUCTION_TEST_SCREENSHOTS) {
       fs.mkdirSync(process.env.AUCTION_TEST_SCREENSHOTS, { recursive: true });
       await host.screenshot({
