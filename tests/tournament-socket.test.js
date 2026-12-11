@@ -17,10 +17,6 @@ test(
     const directory = fs.mkdtempSync(
       path.join(os.tmpdir(), "auction-season-test-"),
     );
-    t.after(() => {
-      assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
-      fs.rmSync(directory, { recursive: true, force: true });
-    });
     const hash = (token) =>
       crypto.createHash("sha256").update(token).digest("hex");
     const tokens = Array.from({ length: 5 }, (_, index) =>
@@ -67,6 +63,10 @@ test(
     const server = await startServer(t, {
       ROOM_CHECKPOINTS: "1",
       ROOM_DATA_DIR: directory,
+    });
+    t.after(() => {
+      assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
+      fs.rmSync(directory, { recursive: true, force: true });
     });
     const sockets = [];
     for (let index = 0; index < 5; index += 1) {

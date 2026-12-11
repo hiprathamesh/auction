@@ -447,10 +447,6 @@ test(
     const directory = fs.mkdtempSync(
       path.join(os.tmpdir(), "auction-dialog-test-"),
     );
-    t.after(() => {
-      assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
-      fs.rmSync(directory, { recursive: true, force: true });
-    });
     const token = "A".repeat(43);
     const team = game.FRANCHISES[0];
     const host = {
@@ -468,6 +464,10 @@ test(
     const backend = await startServer(t, {
       ROOM_CHECKPOINTS: "1",
       ROOM_DATA_DIR: directory,
+    });
+    t.after(() => {
+      assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
+      fs.rmSync(directory, { recursive: true, force: true });
     });
     const { createServer } = await import("vite");
     const react = (await import("@vitejs/plugin-react")).default;

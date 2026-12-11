@@ -565,10 +565,6 @@ test("an optional checkpoint restores an auction paused with its private seat cr
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), "auction-checkpoint-test-"),
   );
-  t.after(() => {
-    assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
-    fs.rmSync(directory, { recursive: true, force: true });
-  });
   const env = { ROOM_CHECKPOINTS: "1", ROOM_DATA_DIR: directory };
   const firstServer = await startServer(t, env);
   const host = await firstServer.connect();
@@ -593,6 +589,10 @@ test("an optional checkpoint restores an auction paused with its private seat cr
   firstServer.child.kill();
   await exited;
   const restarted = await startServer(t, env);
+  t.after(() => {
+    assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
   const recoveredHost = await restarted.connect();
   const joined = nextEvent(recoveredHost, "room:joined");
   const restored = nextEvent(recoveredHost, "room:update");

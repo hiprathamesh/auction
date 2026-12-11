@@ -17,10 +17,6 @@ test(
     const directory = fs.mkdtempSync(
       path.join(os.tmpdir(), "auction-live-test-"),
     );
-    t.after(() => {
-      assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
-      fs.rmSync(directory, { recursive: true, force: true });
-    });
     const token = "A".repeat(43);
     const hash = crypto.createHash("sha256").update(token).digest("hex");
     const franchise = game.FRANCHISES[0];
@@ -87,6 +83,10 @@ test(
     const server = await startServer(t, {
       ROOM_CHECKPOINTS: "1",
       ROOM_DATA_DIR: directory,
+    });
+    t.after(() => {
+      assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
+      fs.rmSync(directory, { recursive: true, force: true });
     });
     const host = await server.connect();
     const joined = nextEvent(host, "room:joined");

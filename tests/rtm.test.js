@@ -18,10 +18,6 @@ const {
 
 test("private RTM activation is visible only to its holder", async (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "auction-rtm-test-"));
-  t.after(() => {
-    assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
-    fs.rmSync(directory, { recursive: true, force: true });
-  });
   const token = "A".repeat(43);
   const token2 = "B".repeat(43);
   const hash = (value) =>
@@ -65,6 +61,10 @@ test("private RTM activation is visible only to its holder", async (t) => {
   const server = await startServer(t, {
     ROOM_CHECKPOINTS: "1",
     ROOM_DATA_DIR: directory,
+  });
+  t.after(() => {
+    assert.ok(directory.startsWith(path.resolve(os.tmpdir()) + path.sep));
+    fs.rmSync(directory, { recursive: true, force: true });
   });
   const host = await server.connect();
   let joined = nextEvent(host, "room:joined");
@@ -154,7 +154,6 @@ test("retention and RTM use the latest recorded squads across franchise changes"
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), "auction-season-rights-"),
   );
-  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const file = path.join(directory, "seasons.sqlite");
   const pool = database.players.filter(
     (player) => player.set === "SP2" && !player.legend,
@@ -213,6 +212,7 @@ test("retention and RTM use the latest recorded squads across franchise changes"
     ROOM_DATA_DIR: directory,
     SEASONS_DB_PATH: file,
   });
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const signIn = async (id) => {
     const response = await fetch(server.url + "/api/identity", {
       method: "POST",
