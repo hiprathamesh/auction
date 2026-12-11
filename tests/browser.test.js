@@ -148,11 +148,19 @@ test(
     await expect(
       host.getByRole("button", { name: "Only allow identified users" }),
     ).toHaveCount(0);
-    const roomCode = await host.evaluate(() =>
-      localStorage.getItem("iplRoomCode"),
-    );
+    const roomCode = new URL(host.url()).searchParams.get("room");
     assert.equal(roomCode.length, 5);
+    const browserCookie = (await hostContext.cookies()).find(
+      (cookie) => cookie.name === "arena_browser",
+    );
+    assert.equal(browserCookie?.httpOnly, true);
+    assert.equal(
+      await host.evaluate(() => localStorage.getItem("iplRoomCode")),
+      null,
+    );
     await expect(host).toHaveURL(`${url}/?room=${roomCode}`);
+    await host.reload();
+    await expect(host.getByText("Host recovery and transfer")).toBeVisible();
     const identifyFriend = async (context) => {
       const response = await context.request.post(`${url}/api/identity`, {
         data: { id: "auditfriend", pin: "8642" },
@@ -297,9 +305,6 @@ test(
     );
     await host.getByRole("button", { name: /pause/i }).click();
     await expect(host.getByRole("button", { name: /resume/i })).toBeVisible();
-    const seatId = await friend.evaluate(() =>
-      localStorage.getItem("iplUserId"),
-    );
     const name = await friend.locator(".auction-player-name").textContent();
     const profile = await friend
       .locator(".auction-profile-link")
@@ -319,9 +324,8 @@ test(
       ).toBeVisible();
       await friend.getByRole("link", { name: "PLAY", exact: true }).click();
       await expect(friend.locator(".auction-player-name")).toHaveText(name);
-      assert.equal(
-        await friend.evaluate(() => localStorage.getItem("iplUserId")),
-        seatId,
+      await expect(friend.locator(".bid-button")).toContainText(
+        "HIGHEST BIDDER",
       );
     }
     const freshContext = await browser.newContext({
@@ -331,6 +335,7 @@ test(
     let returningUpgraded = false;
     let dropPatches = false;
     let droppedPatches = 0;
+    let replayed = false;
     await returning.routeWebSocket("**/socket.io/**", (client) => {
       const backendSocket = client.connectToServer();
       client.onMessage((message) => {
@@ -338,6 +343,11 @@ test(
         backendSocket.send(message);
       });
       backendSocket.onMessage((message) => {
+        if (
+          typeof message === "string" &&
+          message.startsWith('42["room:replay",')
+        )
+          replayed = true;
         if (
           dropPatches &&
           typeof message === "string" &&
@@ -378,8 +388,14 @@ test(
       "HIGHEST BIDDER",
     );
     assert.equal(
-      await returning.evaluate(() => localStorage.getItem("iplUserId")),
-      seatId,
+      await returning
+        .evaluate(() =>
+          [localStorage, sessionStorage].flatMap((storage) =>
+            Object.keys(storage).filter((key) => key.startsWith("ipl")),
+          ),
+        )
+        .then((keys) => keys.length),
+      0,
     );
     await expect(
       friend.getByText(/This seat was opened in another tab/),
@@ -407,6 +423,7 @@ test(
       { timeout: 8500 },
     );
     assert.ok(droppedPatches > 0);
+    assert.equal(replayed, true);
     dropPatches = false;
     await expect(returning.locator(".out-button")).toHaveText("YOU’RE OUT");
     await expect(

@@ -562,18 +562,20 @@ export function AuctionScreen(props) {
             </div>
             {room.users.map((u) => {
               const expanded = expandedBidderId === u.id && u.id !== meId;
-              const bidderPlayers = [...(u.squad || [])].sort((a, b) => {
-                const roleOrder = {
-                  Batter: 0,
-                  Wicketkeeper: 1,
-                  "All-rounder": 2,
-                  Bowler: 3,
-                };
-                return (
-                  (roleOrder[a.role] ?? 4) - (roleOrder[b.role] ?? 4) ||
-                  a.name.localeCompare(b.name)
-                );
-              });
+              const bidderPlayers = expanded
+                ? [...u.squad].sort((a, b) => {
+                    const roleOrder = {
+                      Batter: 0,
+                      Wicketkeeper: 1,
+                      "All-rounder": 2,
+                      Bowler: 3,
+                    };
+                    return (
+                      (roleOrder[a.role] ?? 4) - (roleOrder[b.role] ?? 4) ||
+                      a.name.localeCompare(b.name)
+                    );
+                  })
+                : [];
               return (
                 <div className="bidder-entry" key={u.id}>
                   <div
@@ -710,7 +712,9 @@ export function AuctionScreen(props) {
                 <span className="section-kicker">RECENT LOTS</span>
                 <h3>Last sold</h3>
               </div>
-              <span className="small-count">{room.sold.length}</span>
+              <span className="small-count">
+                {room.soldCount ?? room.sold.length}
+              </span>
             </div>
             {room.lotHistory
               .slice(-5)

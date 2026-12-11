@@ -182,6 +182,67 @@ test("duplicate bid action IDs are idempotent and changed prices are rejected", 
   assert.deepEqual((await receipt(peer, stale.actionId)).receipt, rejected);
 });
 
+test("compact clients receive buyer and lot deltas alongside legacy clients", async (t) => {
+  const server = await startServer(t);
+  const host = await server.connect();
+  const seat = await createRoom(host);
+  const peer = await server.connect(undefined, { auth: { roomWire: 2 } });
+  await joinRoom(peer, seat.roomCode);
+  const ready = nextRoom(host, (room) =>
+    room.users.every((user) => user.ready),
+  );
+  host.emit("lobby:ready", true);
+  peer.emit("lobby:ready", true);
+  await ready;
+  const starting = nextRoom(peer, (room) => room.phase === "auction");
+  host.emit("host:startAuction");
+  const before = await starting;
+  const bidPatch = nextEvent(
+    peer,
+    "room:patch",
+    (patch) => patch.lot?.currentBidderId === seat.userId,
+  );
+  const legacyBid = nextEvent(
+    host,
+    "room:patch",
+    (patch) => patch.changes.currentLot?.currentBidderId === seat.userId,
+  );
+  const receipt = await host.timeout(2000).emitWithAck("auction:bid", {
+    lotId: before.currentLot.id,
+    expectedBid: before.currentLot.basePrice,
+    actionId: "compact-bid-test",
+  });
+  assert.equal(receipt.ok, true);
+  const sent = await bidPatch;
+  assert.equal(sent.changes.currentLot, undefined);
+  assert.equal(sent.users, undefined);
+  assert.equal((await legacyBid).changes.currentLot.id, before.currentLot.id);
+
+  const salePatch = nextEvent(
+    peer,
+    "room:patch",
+    (patch) => patch.changes.soldCount === 1,
+  );
+  const legacySale = nextRoom(host, (room) => room.sold.length === 1);
+  host.emit("host:skipPlayer", { lotId: before.currentLot.id });
+  const sale = await salePatch;
+  assert.equal(sale.changes.sold, undefined);
+  assert.equal(sale.users.entries.length, 1);
+  assert.equal(
+    (await legacySale).sold[0].playerId,
+    before.currentLot.player.id,
+  );
+  assert.equal(peer.testRoom.users[0].squad[0].id, before.currentLot.player.id);
+  const replay = nextEvent(peer, "room:replay");
+  const repair = await peer
+    .timeout(2000)
+    .emitWithAck("room:sync", { version: before.version });
+  assert.equal(repair.repaired, true);
+  const missed = await replay;
+  assert.equal(missed[0].previousVersion, before.version);
+  assert.equal(missed.at(-1).version, repair.version);
+});
+
 test("a temporarily disconnected eligible bidder retains the remaining bid window", async (t) => {
   const server = await startServer(t);
   const host = await server.connect();

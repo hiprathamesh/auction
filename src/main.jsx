@@ -1,8 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createRoot } from "react-dom/client";
-import { socket, waitForConnection } from "./socket";
+import { hasBrowserSessions, socket, waitForConnection } from "./socket";
 import { money, getTeam } from "./lib/format";
 import { useAuctionBid } from "./lib/useAuctionBid";
+import {
+  applyRoomPatch,
+  unpackBall,
+  unpackRoom,
+} from "../shared/room-wire.mjs";
 import {
   initialRoomCode,
   readRoomSession,
@@ -17,16 +30,41 @@ import {
 } from "./lib/roomSession";
 import { ArenaBrand } from "./components/Brand";
 import { HostControls } from "./components/HostControls";
-import { StatsModal } from "./components/StatsModal";
 import { Confetti } from "./components/Confetti";
 import rules from "../shared/rules.json";
 import { LandingScreen } from "./screens/LandingScreen";
 import { LobbyScreen } from "./screens/LobbyScreen";
-import { AuctionScreen } from "./screens/AuctionScreen";
-import { ResultsScreen } from "./screens/ResultsScreen";
-import { LineupScreen } from "./screens/LineupScreen";
-import { SimulationScreen } from "./screens/SimulationScreen";
 import "./styles.css";
+
+const loadAuction = () => import("./screens/AuctionScreen");
+const loadResults = () => import("./screens/ResultsScreen");
+const loadLineup = () => import("./screens/LineupScreen");
+const loadSimulation = () => import("./screens/SimulationScreen");
+const phasePreloads = {
+  lobby: loadAuction,
+  auction: loadResults,
+  auctionResults: loadLineup,
+  lineup: loadSimulation,
+};
+
+const lazyScreen = (load, name) =>
+  lazy(() =>
+    load().then(
+      (module) => ({ default: module[name] }),
+      () => {
+        window.dispatchEvent(new Event("arena:load-error"));
+        return { default: () => null };
+      },
+    ),
+  );
+const AuctionScreen = lazyScreen(loadAuction, "AuctionScreen");
+const ResultsScreen = lazyScreen(loadResults, "ResultsScreen");
+const LineupScreen = lazyScreen(loadLineup, "LineupScreen");
+const SimulationScreen = lazyScreen(loadSimulation, "SimulationScreen");
+const StatsModal = lazyScreen(
+  () => import("./components/StatsModal"),
+  "StatsModal",
+);
 
 const initialTeams = rules.franchises;
 const roleShort = {
@@ -177,6 +215,9 @@ function App() {
   const [meId, setMeId] = useState(null);
   const [roomCode, setRoomCode] = useState(initialRoomCode);
   const desiredRoom = useRef(roomCode);
+  const restoreFromHome = useRef(
+    !roomCode && !new URLSearchParams(window.location.search).has("identity"),
+  );
   const attachedSeat = useRef(null);
   const restoreSeat = useRef(() => {});
   const cancelRestore = useRef(() => {});
@@ -210,7 +251,17 @@ function App() {
   useEffect(() => {
     fetch("/api/identity", { credentials: "same-origin" })
       .then((response) => response.json())
-      .then((data) => setIdentity(data.id || null))
+      .then((data) => {
+        setIdentity(data.id || null);
+        if (!restoreFromHome.current || desiredRoom.current || !data.room)
+          return;
+        restoreFromHome.current = false;
+        desiredRoom.current = data.room;
+        setRoomCode(data.room);
+        setView("join");
+        if (socket.connected) restoreSeat.current(data.room, true);
+        else resumeRequested.current = true;
+      })
       .catch(() => {});
   }, []);
   const [error, setError] = useState("");
@@ -309,6 +360,7 @@ function App() {
     let syncRequest = null;
     let lastRoomActivity = 0;
     let joinedConnection = false;
+    let latestBall = null;
     syncRoom.current = (requireFreshState = false) => {
       if (!joinedConnection || !socket.connected || !attachedSeat.current)
         return;
@@ -319,7 +371,10 @@ function App() {
       const started = performance.now();
       syncRequest = socket
         .timeout(2500)
-        .emitWithAck("room:sync", { version: roomVersion.current })
+        .emitWithAck("room:sync", {
+          version: roomVersion.current,
+          ball: latestBall,
+        })
         .then((result) => {
           if (socket.id !== socketId || attachedSeat.current !== seat) return;
           if (
@@ -443,6 +498,7 @@ function App() {
     };
     cancelRestore.current = () => {
       request++;
+      restoreFromHome.current = false;
       seatAction.current = null;
       setJoinStatus(null);
       desiredRoom.current = "";
@@ -494,6 +550,7 @@ function App() {
       userId,
       isHost: host,
       identified,
+      browserSession,
       reconnectToken,
       hostRecoveryToken: recoveryToken,
     }) => {
@@ -510,6 +567,7 @@ function App() {
       const existing = saved?.userId === userId ? saved : null;
       const session = {
         userId,
+        browserSession,
         reconnectToken: reconnectToken || existing?.reconnectToken,
         hostRecoveryToken: host
           ? recoveryToken || existing?.hostRecoveryToken
@@ -523,7 +581,10 @@ function App() {
       setPrivateRtmState({ playerId: null, isHolder: false, isOn: false });
       setRetention(null);
       setOwnSquadOvrs({});
-      if (session.reconnectToken) saveRoomSession(code, session);
+      if (browserSession) {
+        forgetRoomSession(code, userId);
+        clearPendingJoin(code);
+      } else if (session.reconnectToken) saveRoomSession(code, session);
       setRoomUrl(code);
       setHostRecoveryToken(session.hostRecoveryToken || "");
       setSeatOffer(null);
@@ -539,10 +600,11 @@ function App() {
       roomPhase.current = next.phase;
       lastRoomActivity = performance.now();
       setAppOnline(true);
-      setRoom(next);
+      setRoom(unpackRoom(next));
       const score = next.currentMatch?.live && next.currentMatch.liveScore;
       setCurrentBall(score ? { ...score, score: score.runs } : null);
       setBallTrail(next.currentMatch?.recentBalls || []);
+      latestBall = next.currentMatch?.recentBalls?.at(-1)?.key ?? null;
       if (next.phase === "complete")
         setMatchBanner({ championId: next.championId });
     };
@@ -563,14 +625,13 @@ function App() {
       lastRoomActivity = performance.now();
       setAppOnline(true);
       setRoom((previous) =>
-        previous
-          ? { ...previous, ...patch.changes, version: patch.version }
-          : previous,
+        previous ? applyRoomPatch(previous, patch) : previous,
       );
       const match = patch.changes?.currentMatch;
       if (match?.live && match.liveScore) {
         setCurrentBall({ ...match.liveScore, score: match.liveScore.runs });
         setBallTrail(match.recentBalls || []);
+        latestBall = match.recentBalls?.at(-1)?.key ?? null;
       }
       if (patch.changes?.phase === "complete")
         setMatchBanner({ championId: patch.changes.championId });
@@ -629,12 +690,14 @@ function App() {
       );
     };
     const onMatchStart = ({ match }) => {
+      latestBall = null;
       setCurrentBall(null);
       setBallTrail([]);
       setMatchBanner({ match });
       setNotice("");
     };
     const onInningsStart = (payload) => {
+      latestBall = null;
       setCurrentBall({
         inningsIndex: payload.inningsIndex,
         score: 0,
@@ -651,7 +714,9 @@ function App() {
       setBallTrail([]);
       setMatchBanner(null);
     };
-    const onBall = (ball) => {
+    const onBall = (packet) => {
+      const ball = unpackBall(packet);
+      latestBall = ball.key;
       const overEnd = ball.legal && ball.balls % 6 === 0;
       setCurrentBall((previous) => ({
         ...ball,
@@ -735,7 +800,8 @@ function App() {
     const onReplaced = ({ message } = {}) => {
       request++;
       replacedRoom.current = desiredRoom.current;
-      markSeatReplaced(desiredRoom.current);
+      if (!attachedSeat.current?.browserSession)
+        markSeatReplaced(desiredRoom.current);
       attachedSeat.current = null;
       setRoom(null);
       setMeId(null);
@@ -748,7 +814,7 @@ function App() {
       const seat = attachedSeat.current;
       if (seat) {
         seat.hostRecoveryToken = recoveryToken;
-        saveRoomSession(seat.code, seat);
+        if (!seat.browserSession) saveRoomSession(seat.code, seat);
       }
       setHostRecoveryToken(recoveryToken);
       setNotice(
@@ -760,6 +826,8 @@ function App() {
     socket.on("host:recoveryToken", onHostRecoveryToken);
     socket.on("room:update", onUpdate);
     socket.on("room:patch", onPatch);
+    const onReplay = (patches) => patches.forEach(onPatch);
+    socket.on("room:replay", onReplay);
     socket.on("app:error", onAppError);
     socket.on("room:notice", onRoomNotice);
     socket.on("room:privateState", onPrivateRoomState);
@@ -789,6 +857,7 @@ function App() {
       socket.off("host:recoveryToken", onHostRecoveryToken);
       socket.off("room:update", onUpdate);
       socket.off("room:patch", onPatch);
+      socket.off("room:replay", onReplay);
       socket.off("app:error", onAppError);
       socket.off("room:notice", onRoomNotice);
       socket.off("room:privateState", onPrivateRoomState);
@@ -834,6 +903,13 @@ function App() {
     if (!canEditBetweenStages) setEditingPlan(false);
   }, [canEditBetweenStages]);
 
+  useEffect(() => {
+    const preload = phasePreloads[room?.phase];
+    if (!preload) return;
+    const timer = window.setTimeout(() => preload().catch(() => {}), 500);
+    return () => window.clearTimeout(timer);
+  }, [room?.phase]);
+
   const emitAction = (event, ...args) => {
     if (!socket.connected || (room && !appOnline)) {
       setError("You are disconnected. Reconnect before continuing.");
@@ -842,6 +918,7 @@ function App() {
     socket.emit(event, ...args);
   };
   const createRoom = () => {
+    restoreFromHome.current = false;
     setError("");
     emitAction("room:create", { name: displayName, teamId });
   };
@@ -873,11 +950,11 @@ function App() {
     desiredRoom.current = code;
     setRoomUrl(code);
     const action = { joining: true };
-    const payload = {
+    let payload;
+    const details = {
       code,
       name: displayName,
       teamId,
-      joinToken: prepareJoin(code),
     };
     seatAction.current = action;
     try {
@@ -887,6 +964,10 @@ function App() {
           setJoinStatus(socket.connected ? "joining" : "connecting");
           await waitForConnection();
           if (seatAction.current !== action) return;
+          payload ??= {
+            ...details,
+            joinToken: prepareJoin(code, !hasBrowserSessions()),
+          };
           setJoinStatus("joining");
           result = await socket.timeout(5000).emitWithAck("room:join", payload);
           if (seatAction.current !== action) return;
@@ -1420,163 +1501,172 @@ function App() {
         />
       )}
 
-      {room && room.phase === "auction" && (
-        <AuctionScreen
-          {...{
-            room,
-            me,
-            money,
-            myOverseas,
-            myKeepers,
-            myLegendCount,
-            legendLimitLabel,
-            sortPlayer,
-            roleShort,
-            preferredPositions,
-            formatPreferredPositions,
-            ownSquadOvrs,
-            currentLot,
-            isMyBid,
-            canBidAt,
-            placeBid,
-            bidFeedback,
-            isMyOut,
-            legendLimitReached,
-            nextBid,
-            bidPriceFor,
-            configuredMultipliers,
-            canMarkOut,
-            autoSkip,
-            isMyRtmArmed,
-            emitAction,
-            rtmIsOnForMe,
-            isMyRtmHolder,
-            appOnline,
-            canArmRtm,
-            myRtmRemaining,
-            rtmHolder,
-            notice,
-            expandedBidderId,
-            meId,
-            setExpandedBidderId,
-            isHost,
-            kickUser,
-            hostAction,
-          }}
-        />
-      )}
-
-      {room && room.phase === "auctionResults" && (
-        <ResultsScreen
-          {...{
-            room,
-            isHost,
-            hostAction,
-            allSquadsHaveXI,
-            me,
-            meId,
-            tradeTarget,
-            getTeam,
-            emitAction,
-            setTradeTarget,
-            setTradeTheirPlayer,
-            tradeOwnPlayer,
-            setTradeOwnPlayer,
-            roleShort,
-            tradeTheirPlayer,
-            DEFAULT_AUCTION_LEGEND_LIMIT,
-            kickUser,
-          }}
-        />
-      )}
-
-      {room && showTeamPlan && (
-        <LineupScreen
-          {...{
-            auctionLegendLimit,
-            lineupSelection,
-            bowlerSelection,
-            bowlingPlan,
-            setBowlingPlan,
-            superOverPlan,
-            setSuperOverPlan,
-            hasBowlingUnit,
-            maxBowlingOptions,
-            editingPlan,
-            closeTeamPlan: () => setEditingPlan(false),
-            suggestPlan: () => {
-              const plan = me.suggestedPlan;
-              if (!plan) return;
-              setLineupSelection(plan.lineup);
-              setBowlerSelection(plan.bowlerIds);
-              setBowlingPlan(plan.bowlingPlan);
-              setSuperOverPlan(plan.superOverPlan);
-            },
-            me,
-            MAX_XI_LEGENDS,
-            activeFilter,
-            setActiveFilter,
-            sortPlayer,
-            room,
-            toggleLineupPlayer,
-            roleShort,
-            money,
-            preferredPositions,
-            formatPreferredPositions,
-            moveBattingOrder,
-            toggleBowler,
-            TACTIC_OPTIONS,
-            tacticsSelection,
-            setTactic,
-            emitAction,
-            saveLineup,
-            isHost,
-            meId,
-            kickUser,
-            allXIsReady,
-            hostAction,
-          }}
-        />
-      )}
-
-      {room &&
-        !showTeamPlan &&
-        [
-          "league",
-          "leagueComplete",
-          "playoffs",
-          "finalReady",
-          "final",
-          "complete",
-        ].includes(room.phase) && (
-          <SimulationScreen
+      <Suspense
+        fallback={
+          <p className="wrap page-content" role="status">
+            Loading the auction room…
+          </p>
+        }
+      >
+        {room && room.phase === "auction" && (
+          <AuctionScreen
             {...{
               room,
-              openStats,
-              isHost,
-              hostAction,
-              currentMatch,
+              me,
+              money,
+              myOverseas,
+              myKeepers,
+              myLegendCount,
+              legendLimitLabel,
+              sortPlayer,
+              roleShort,
+              preferredPositions,
+              formatPreferredPositions,
+              ownSquadOvrs,
+              currentLot,
+              isMyBid,
+              canBidAt,
+              placeBid,
+              bidFeedback,
+              isMyOut,
+              legendLimitReached,
+              nextBid,
+              bidPriceFor,
+              configuredMultipliers,
+              canMarkOut,
+              autoSkip,
+              isMyRtmArmed,
+              emitAction,
+              rtmIsOnForMe,
+              isMyRtmHolder,
+              appOnline,
+              canArmRtm,
+              myRtmRemaining,
+              rtmHolder,
+              notice,
+              expandedBidderId,
               meId,
-              chooseToss,
-              currentBall,
-              ballTrail,
-              matchBanner,
-              openTeamPlan: canEditBetweenStages
-                ? () => setEditingPlan(true)
-                : null,
-              getTeam,
+              setExpandedBidderId,
+              isHost,
+              kickUser,
+              hostAction,
             }}
           />
         )}
 
-      {modal === "stats" && room && (
-        <StatsModal
-          room={room}
-          tab={modalTab}
-          setTab={setModalTab}
-          onClose={() => setModal(null)}
-        />
-      )}
+        {room && room.phase === "auctionResults" && (
+          <ResultsScreen
+            {...{
+              room,
+              isHost,
+              hostAction,
+              allSquadsHaveXI,
+              me,
+              meId,
+              tradeTarget,
+              getTeam,
+              emitAction,
+              setTradeTarget,
+              setTradeTheirPlayer,
+              tradeOwnPlayer,
+              setTradeOwnPlayer,
+              roleShort,
+              tradeTheirPlayer,
+              DEFAULT_AUCTION_LEGEND_LIMIT,
+              kickUser,
+            }}
+          />
+        )}
+
+        {room && showTeamPlan && (
+          <LineupScreen
+            {...{
+              auctionLegendLimit,
+              lineupSelection,
+              bowlerSelection,
+              bowlingPlan,
+              setBowlingPlan,
+              superOverPlan,
+              setSuperOverPlan,
+              hasBowlingUnit,
+              maxBowlingOptions,
+              editingPlan,
+              closeTeamPlan: () => setEditingPlan(false),
+              suggestPlan: () => {
+                const plan = me.suggestedPlan;
+                if (!plan) return;
+                setLineupSelection(plan.lineup);
+                setBowlerSelection(plan.bowlerIds);
+                setBowlingPlan(plan.bowlingPlan);
+                setSuperOverPlan(plan.superOverPlan);
+              },
+              me,
+              MAX_XI_LEGENDS,
+              activeFilter,
+              setActiveFilter,
+              sortPlayer,
+              room,
+              toggleLineupPlayer,
+              roleShort,
+              money,
+              preferredPositions,
+              formatPreferredPositions,
+              moveBattingOrder,
+              toggleBowler,
+              TACTIC_OPTIONS,
+              tacticsSelection,
+              setTactic,
+              emitAction,
+              saveLineup,
+              isHost,
+              meId,
+              kickUser,
+              allXIsReady,
+              hostAction,
+            }}
+          />
+        )}
+
+        {room &&
+          !showTeamPlan &&
+          [
+            "league",
+            "leagueComplete",
+            "playoffs",
+            "finalReady",
+            "final",
+            "complete",
+          ].includes(room.phase) && (
+            <SimulationScreen
+              {...{
+                room,
+                openStats,
+                isHost,
+                hostAction,
+                currentMatch,
+                meId,
+                chooseToss,
+                currentBall,
+                ballTrail,
+                matchBanner,
+                openTeamPlan: canEditBetweenStages
+                  ? () => setEditingPlan(true)
+                  : null,
+                getTeam,
+              }}
+            />
+          )}
+      </Suspense>
+      <Suspense fallback={null}>
+        {modal === "stats" && room && (
+          <StatsModal
+            room={room}
+            tab={modalTab}
+            setTab={setModalTab}
+            onClose={() => setModal(null)}
+          />
+        )}
+      </Suspense>
       {error && room && (
         <div className="toast error-toast" role="alert">
           <span>!</span>

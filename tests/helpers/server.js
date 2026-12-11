@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { io } = require("socket.io-client");
+const { applyRoomPatch, unpackRoom } = require("../../shared/room-wire.mjs");
 
 const SERVER_START_TIMEOUT_MS = 15_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -105,19 +106,21 @@ async function startServer(t, extraEnv = {}) {
     child,
     url,
     stderr: () => stderr,
-    async connect(cookie) {
+    async connect(cookie, options) {
       const socket = io(url, {
         transports: ["websocket"],
         reconnection: false,
         extraHeaders: cookie ? { Cookie: cookie } : undefined,
+        ...options,
       });
       socket.testRoomEvents = new EventEmitter();
       socket.testRoom = null;
       socket.on("room:update", (room) => {
-        socket.testRoom = room;
-        socket.testRoomEvents.emit("state", room);
+        socket.testRoom = unpackRoom(room);
+        socket.testRoomEvents.emit("state", socket.testRoom);
       });
-      socket.on("room:patch", (patch) => {
+      const applyPatch = (patch) => {
+        if (socket.testRoom?.version >= patch.version) return;
         if (
           !socket.testRoom ||
           socket.testRoom.version !== patch.previousVersion
@@ -125,13 +128,11 @@ async function startServer(t, extraEnv = {}) {
           socket.emit("room:sync");
           return;
         }
-        socket.testRoom = {
-          ...socket.testRoom,
-          ...patch.changes,
-          version: patch.version,
-        };
+        socket.testRoom = applyRoomPatch(socket.testRoom, patch);
         socket.testRoomEvents.emit("state", socket.testRoom);
-      });
+      };
+      socket.on("room:patch", applyPatch);
+      socket.on("room:replay", (patches) => patches.forEach(applyPatch));
       sockets.push(socket);
       await nextEvent(socket, "connect");
       return socket;

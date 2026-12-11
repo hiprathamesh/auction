@@ -62,4 +62,9 @@ test("an ordinary bid update is much smaller than a late-auction snapshot", (t) 
     patchBytes < fullBytes / 10,
     `snapshot ${fullBytes} bytes, patch ${patchBytes} bytes`,
   );
+  const compactBytes = Buffer.byteLength(
+    JSON.stringify(game.publicRoom(room, null, true)),
+  );
+  t.diagnostic(`Compact snapshot: ${compactBytes} bytes.`);
+  assert.ok(compactBytes < fullBytes / 3);
 });

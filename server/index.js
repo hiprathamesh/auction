@@ -16,7 +16,9 @@ const { expireInactiveRooms } = require("./roomLifecycle");
 const { safeOn } = require("./safeEvents");
 const { createSeasonStore, makeSeasonSnapshot } = require("./seasons");
 const { createIdentityStore, COOKIE, SESSION_MS } = require("./identity");
+const { createIdentityWorker } = require("./identityWorker");
 const { createAuctionMetrics } = require("./auctionMetrics");
+const { compactChannel, supportsCompactRoom } = require("./roomWire");
 const zlib = require("node:zlib");
 
 const PORT = Number(process.env.PORT || 4173);
@@ -59,13 +61,19 @@ const rooms = new Map();
 const socketByUser = new Map();
 let shuttingDown = false;
 const seatRecoveryKey = crypto.randomBytes(32);
+const browserCookieName = "arena_browser";
 const seasonDatabasePath = process.env.SEASONS_DB_PATH
   ? path.resolve(process.env.SEASONS_DB_PATH)
   : path.join(ROOT, ".local", "seasons.sqlite");
 const seasonStore = createSeasonStore(seasonDatabasePath);
-const identities = createIdentityStore(
-  path.join(path.dirname(seasonDatabasePath), "identities.sqlite"),
+const identityDatabasePath = path.join(
+  path.dirname(seasonDatabasePath),
+  "identities.sqlite",
 );
+const identities = createIdentityStore(identityDatabasePath, {
+  cleanupOnRead: false,
+});
+const writeIdentity = createIdentityWorker(identityDatabasePath);
 const identityAttempts = new Map();
 const signedIn = (req) => identities.session(req.headers.cookie);
 const socketIdentity = (socket) =>
@@ -74,6 +82,27 @@ const secureCookie = (req) =>
   req.secure || req.get("x-forwarded-proto") === "https";
 const sessionCookie = (req, token, maxAge) =>
   `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}; ${secureCookie(req) ? "Secure; " : ""}Priority=High`;
+function browserCredential(cookie = "") {
+  const token = cookie
+    .split(";")
+    .map((entry) => entry.trim())
+    .find((entry) => entry.startsWith(browserCookieName + "="))
+    ?.slice(browserCookieName.length + 1);
+  return isCredential(token) ? token : null;
+}
+io.engine.on("initial_headers", (headers, request) => {
+  if (request._query.seatCookie !== "1") return;
+  let token = browserCredential(request.headers.cookie);
+  if (!token) {
+    token = newCredential();
+    const secure =
+      request.socket.encrypted ||
+      request.headers["x-forwarded-proto"] === "https";
+    headers["Set-Cookie"] =
+      `${browserCookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure ? "; Secure" : ""}`;
+  }
+  request.arenaBrowserHash = credentialHash(token);
+});
 function sameOrigin(req, res, next) {
   const origin = req.get("Origin");
   const host = req.get("Host");
@@ -195,7 +224,22 @@ app.get("/api/players/count", (_req, res) =>
   }),
 );
 app.get("/api/identity", (req, res) => {
-  res.set("Cache-Control", "no-store").json({ id: signedIn(req) });
+  const id = signedIn(req);
+  const token = browserCredential(req.headers.cookie);
+  const hash = token && credentialHash(token);
+  let lastRoom;
+  let lastUsed = 0;
+  if (hash) {
+    for (const room of rooms.values()) {
+      if (room.phase === "complete") continue;
+      const user = seatForBrowser(room, hash, id);
+      if (user && user.browserSessionUsedAt >= lastUsed) {
+        lastRoom = room.code;
+        lastUsed = user.browserSessionUsedAt;
+      }
+    }
+  }
+  res.set("Cache-Control", "no-store").json({ id, room: lastRoom });
 });
 app.get("/api/identity/rooms", (req, res) => {
   res.set("Cache-Control", "no-store");
@@ -222,7 +266,7 @@ app.post(
   "/api/identity",
   sameOrigin,
   express.json({ limit: "1kb" }),
-  (req, res) => {
+  async (req, res) => {
     const forwarded = req.get("CF-Connecting-IP");
     const loopback = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
       req.socket.remoteAddress,
@@ -243,7 +287,11 @@ app.post(
         .status(429)
         .json({ error: "Too many sign-in attempts. Try later." });
     try {
-      const result = identities.identify(req.body?.id, req.body?.pin);
+      const result = await writeIdentity(
+        "identify",
+        req.body?.id,
+        req.body?.pin,
+      );
       if (result.error)
         return res.status(result.status).json({ error: result.error });
       res.set(
@@ -257,20 +305,26 @@ app.post(
     }
   },
 );
-app.delete("/api/identity", sameOrigin, (req, res) => {
-  identities.logout(req.headers.cookie);
-  res.set("Set-Cookie", sessionCookie(req, "", 0));
-  res.set("Cache-Control", "no-store").json({ ok: true });
+app.delete("/api/identity", sameOrigin, async (req, res) => {
+  try {
+    await writeIdentity("logout", req.headers.cookie);
+    res.set("Set-Cookie", sessionCookie(req, "", 0));
+    res.set("Cache-Control", "no-store").json({ ok: true });
+  } catch (error) {
+    console.error("Could not sign out:", error);
+    res.status(500).json({ error: "Identity service is unavailable." });
+  }
 });
 app.patch(
   "/api/identity/pin",
   sameOrigin,
   requireIdentity,
   express.json({ limit: "1kb" }),
-  (req, res) => {
+  async (req, res) => {
     res.set("Cache-Control", "no-store");
     try {
-      const result = identities.changePin(
+      const result = await writeIdentity(
+        "changePin",
         req.identityId,
         req.body?.currentPin,
         req.body?.newPin,
@@ -716,6 +770,16 @@ function emitError(socket, message, code) {
 function hasSeatIdentity(socket, user) {
   return Boolean(user.identityId && socketIdentity(socket) === user.identityId);
 }
+function seatForBrowser(room, hash, identity) {
+  if (!hash) return null;
+  return room.users.find(
+    (user) =>
+      user.browserSessionHash === hash &&
+      (user.identityId
+        ? user.identityId === identity
+        : !room.settings.identifiedOnly),
+  );
+}
 function rejectRoomIdentity(socket, user, acknowledge) {
   const message = user
     ? "Identify yourself with the ID you used for this seat to continue."
@@ -802,6 +866,7 @@ function leaveCurrentRoom(socket) {
   const { room, user } = getRoomAndUser(socket);
   if (!room || !user) return;
   socket.leave(room.code);
+  socket.leave(compactChannel(room.code));
   if (socketByUser.get(user.id) === socket.id) socketByUser.delete(user.id);
   user.connected = false;
   user.socketId = null;
@@ -832,9 +897,28 @@ function joinSocket(socket, room, user, reconnectToken, hostRecoveryToken) {
     previousSocket.disconnect(true);
   }
   user.connected = true;
+  const browserHash = socket.request.arenaBrowserHash;
+  const browserSession = Boolean(
+    browserHash && (!user.identityId || hasSeatIdentity(socket, user)),
+  );
+  if (browserSession) {
+    for (const other of room.users) {
+      if (other !== user && other.browserSessionHash === browserHash) {
+        delete other.browserSessionHash;
+        delete other.browserSessionUsedAt;
+      }
+    }
+    user.browserSessionHash = browserHash;
+    user.browserSessionUsedAt = Date.now();
+  } else if (reconnectToken) {
+    // An explicit legacy takeover must also revoke the previous device binding.
+    delete user.browserSessionHash;
+    delete user.browserSessionUsedAt;
+  }
   room.emptySince = null;
   game.assignUser(socket, room, user);
   socket.join(room.code);
+  if (supportsCompactRoom(socket)) socket.join(compactChannel(room.code));
   socketByUser.set(user.id, socket.id);
   metrics.event(
     "seat",
@@ -849,6 +933,7 @@ function joinSocket(socket, room, user, reconnectToken, hostRecoveryToken) {
     hostId: room.hostId,
     isHost: user.id === room.hostId,
     identified: hasSeatIdentity(socket, user),
+    browserSession,
     ...(reconnectToken ? { reconnectToken } : {}),
     ...(hostRecoveryToken ? { hostRecoveryToken } : {}),
   });
@@ -880,7 +965,10 @@ io.on("connection", (socket) => {
     socket.disconnect(true);
     return;
   }
-  socket.emit("app:connected", { ok: true });
+  socket.emit("app:connected", {
+    ok: true,
+    browserSessions: Boolean(socket.request.arenaBrowserHash),
+  });
   const onAction = (event, handler) => safeOn(socket, event, handler);
 
   const objectEvents = new Set([
@@ -1074,7 +1162,18 @@ io.on("connection", (socket) => {
     const room = rooms.get(code.trim().toUpperCase());
     if (resumePendingJoin(socket, room, joinToken, acknowledge)) return;
     const identityId = socketIdentity(socket);
-    const user = room && seatForIdentity(room, identityId);
+    const browserSeat =
+      room && seatForBrowser(room, socket.request.arenaBrowserHash, identityId);
+    if (
+      browserSeat &&
+      (!browserSeat.connected || browserSeat.socketId === socket.id)
+    ) {
+      const token = newCredential();
+      browserSeat.credentialHash = credentialHash(token);
+      joinSocket(socket, room, browserSeat, token);
+      return acknowledge({ ok: true, joined: true });
+    }
+    const user = room && (seatForIdentity(room, identityId) || browserSeat);
     acknowledge({
       ok: true,
       seat: user ? offerSeatRecovery(room, user) : null,
@@ -1083,7 +1182,11 @@ io.on("connection", (socket) => {
 
   onAction("room:recoverSeat", ({ code, recoveryId }, acknowledge) => {
     const room = rooms.get(code.trim().toUpperCase());
-    const user = room && seatForIdentity(room, socketIdentity(socket));
+    const identityId = socketIdentity(socket);
+    const user =
+      room &&
+      (seatForIdentity(room, identityId) ||
+        seatForBrowser(room, socket.request.arenaBrowserHash, identityId));
     const match = /^(\d{13})\.[A-Za-z0-9_-]{43}$/.exec(recoveryId);
     const expiresAt = Number(match?.[1]);
     if (
@@ -1137,7 +1240,9 @@ io.on("connection", (socket) => {
         );
       if (resumePendingJoin(socket, room, joinToken, acknowledge)) return;
       const identityId = socketIdentity(socket);
-      const existing = seatForIdentity(room, identityId);
+      const existing =
+        seatForIdentity(room, identityId) ||
+        seatForBrowser(room, socket.request.arenaBrowserHash, identityId);
       if (existing) {
         if (typeof acknowledge === "function")
           return acknowledge({
@@ -1223,10 +1328,20 @@ io.on("connection", (socket) => {
       );
     }
     const version = room.publicVersion || 0;
-    const repaired = payload?.version !== version;
+    const latestBall =
+      room.currentMatch?.live && room.currentMatch.recentBalls?.at(-1)?.key;
+    const snapshotRequired =
+      supportsCompactRoom(socket) && latestBall && latestBall !== payload?.ball;
+    const repaired = payload?.version !== version || Boolean(snapshotRequired);
     if (repaired) {
-      metrics.event("sync", socket, room, user, "snapshot");
-      game.sendSnapshot(socket, room, user);
+      const method = game.synchronizeRoom(
+        socket,
+        room,
+        user,
+        payload?.version,
+        snapshotRequired,
+      );
+      metrics.event("sync", socket, room, user, method);
     }
     if (typeof acknowledge === "function")
       acknowledge({ ok: true, version, repaired });
@@ -1411,6 +1526,7 @@ io.on("connection", (socket) => {
         message: `The host removed ${target.name} from the room.`,
       });
       removedSocket.leave(room.code);
+      removedSocket.leave(compactChannel(room.code));
       removedSocket.data.roomCode = null;
       removedSocket.data.userId = null;
     }

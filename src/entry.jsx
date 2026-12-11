@@ -1,4 +1,4 @@
-import { createRoot } from "react-dom/client";
+export {};
 
 const path = window.location.pathname;
 const match = path.match(/^\/s(?:\/|)([1-9]\d*)\/?$/i);
@@ -6,7 +6,10 @@ const player = path.match(/^\/p\/([a-z][a-z0-9-]*)\/?$/i);
 const user = path.match(/^\/u\/([a-z][a-z0-9]{3,31})\/?$/i);
 let page;
 if (match) {
-  page = import("./archive/SeasonArchive.jsx").then(({ SeasonArchive }) => {
+  page = Promise.all([
+    import("./archive/SeasonArchive.jsx"),
+    import("react-dom/client"),
+  ]).then(([{ SeasonArchive }, { createRoot }]) => {
     createRoot(document.getElementById("root")).render(
       <SeasonArchive id={Number(match[1])} />,
     );
@@ -18,8 +21,14 @@ if (match) {
   player ||
   user
 ) {
-  page = import("./hub/Hub.jsx").then(
-    ({ HubHome, HubSeasons, PlayersIndex, PlayerProfile, UserProfile }) => {
+  page = Promise.all([
+    import("./hub/Hub.jsx"),
+    import("react-dom/client"),
+  ]).then(
+    ([
+      { HubHome, HubSeasons, PlayersIndex, PlayerProfile, UserProfile },
+      { createRoot },
+    ]) => {
       const page = player ? (
         <PlayerProfile id={player[1]} />
       ) : user ? (

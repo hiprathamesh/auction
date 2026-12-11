@@ -41,7 +41,7 @@ export function HostControls({ room, recoveryToken, online, identity }) {
             </button>
           </div>
         ) : (
-          <p>No recovery code is saved in this browser. Generate a new one.</p>
+          <p>Use your saved recovery code or generate a new one.</p>
         )}
         <button
           className="button small ghost"

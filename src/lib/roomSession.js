@@ -27,7 +27,7 @@ export function getPendingJoin(code) {
   return /^[A-Za-z0-9_-]{43}$/.test(token || "") ? token : undefined;
 }
 
-export function prepareJoin(code) {
+export function prepareJoin(code, legacy) {
   const token =
     getPendingJoin(code) ||
     btoa(
@@ -37,7 +37,7 @@ export function prepareJoin(code) {
       .replace(/\//g, "_")
       .replace(/=+$/, "");
   pendingJoins.set(code, token);
-  writeStorage("sessionStorage", pendingJoinKey(code), token);
+  if (legacy) writeStorage("sessionStorage", pendingJoinKey(code), token);
   return token;
 }
 
@@ -111,7 +111,8 @@ export function saveRoomSession(code, session) {
 export function forgetRoomSession(code, userId) {
   for (const storage of ["localStorage", "sessionStorage"]) {
     const saved = storedRoomSession(storage, code);
-    if (saved?.userId === userId) writeStorage(storage, sessionKey(code), null);
+    if (!saved || saved.userId === userId)
+      writeStorage(storage, sessionKey(code), null);
     if (
       (!saved || saved.userId === userId) &&
       readStorage(storage, "iplRoomCode") === code
@@ -123,6 +124,7 @@ export function forgetRoomSession(code, userId) {
     writeStorage("localStorage", "iplReconnectToken", null);
     writeStorage("localStorage", "iplHostRecoveryToken", null);
   }
+  writeStorage("sessionStorage", replacementKey(code), null);
 }
 
 export function markSeatReplaced(code) {

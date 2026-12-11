@@ -24,6 +24,8 @@ export function ResultsScreen(props) {
     (sum, user) => sum + user.squad.filter((player) => player.retained).length,
     0,
   );
+  const soldCount = room.soldCount ?? room.sold.length;
+  const unsoldCount = room.unsoldCount ?? room.unsold.length;
   return (
     <main className="wrap page-content">
       <div className="page-heading">
@@ -35,17 +37,16 @@ export function ResultsScreen(props) {
             The squads are <em>taking shape.</em>
           </h2>
           <p>
-            {room.sold.length} players sold ·{" "}
+            {soldCount} players sold ·{" "}
             {retainedCount > 0 && `${retainedCount} retained · `}
-            {room.unsold.length} unsold · {room.users.length} franchises in this
-            room.
+            {unsoldCount} unsold · {room.users.length} franchises in this room.
           </p>
         </div>
         <div className="result-actions">
           {isHost &&
             (room.lotsRemaining > 0 ||
               room.reserveLots > 0 ||
-              room.unsold.length > 0) && (
+              unsoldCount > 0) && (
               <button
                 className="button secondary"
                 onClick={() => hostAction("host:continueAuction")}

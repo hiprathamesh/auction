@@ -560,9 +560,7 @@ test(
       await expect(access).toHaveAttribute("aria-pressed", "false");
       await access.click();
       await expect(access).toHaveAttribute("aria-pressed", "true");
-      const code = await fresh.evaluate(() =>
-        localStorage.getItem("iplRoomCode"),
-      );
+      const code = new URL(fresh.url()).searchParams.get("room");
       const guest = await browser.newPage({
         viewport: { width: 390, height: 844 },
       });

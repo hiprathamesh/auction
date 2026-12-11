@@ -27,9 +27,9 @@ The room code controls entry to the game; anyone with the code can try to join. 
 
 ## Reconnect, host recovery, and saved rooms
 
-Each seat has a private reconnect credential stored in the player's browser. Refreshing or reconnecting restores the seat while the room exists. Opening the same seat in another tab replaces the older connection. An invite link and public user ID do not grant control of another seat.
+The server binds a seat to an opaque HttpOnly browser cookie. Refreshing or reconnecting restores the seat while the room exists. Taking over the seat in another tab or device replaces the older connection. An invite link and public user ID do not grant control of another seat. The app can recover older browser-stored credentials during the upgrade and clears them after attaching the seat to the cookie.
 
-If you joined with an identity, sign in with the same ID and PIN on another device. Under **Your active rooms**, choose your franchise and confirm **Continue with my seat**. The server restores your existing squad, purse, and progress. This does not require the original invite link, browser storage, or a host recovery code. Guests can reconnect with their saved browser credentials.
+If you joined with an identity, sign in with the same ID and PIN on another device. Under **Your active rooms**, choose your franchise and confirm **Continue with my seat**. The server restores your existing squad, purse, and progress. This does not require the original invite link, browser storage, or a host recovery code. Guests can reconnect in their original browser using the room link and cookie.
 
 The host can open **Host recovery and transfer** in the game, save the private recovery code, generate a new code, or transfer host control to a connected player. Anyone who has both the room code and recovery code can reclaim the host seat, so keep the recovery code private. After recovery or transfer, the old recovery code is invalidated.
 
@@ -43,6 +43,8 @@ npm start
 Checkpoints are written locally to `.local/rooms/`, which is ignored by Git. Set `ROOM_DATA_DIR` to use another directory. Checkpoints contain game state and credential verifiers, so keep that directory private. When restored, auctions and active tournament simulations are paused for the host to resume. A restored live match may replay some animation from the most recent checkpoint; completed results are not counted twice. Checkpoint write failures are logged, and local checkpointing cannot guarantee recovery from every disk or power failure.
 
 Checkpoint files are written in the background and replaced atomically. The service finishes queued writes on a normal shutdown. With checkpointing enabled, the bid acknowledgement waits for the checkpoint write. If the write fails, the live room reports that restart recovery may be incomplete.
+
+Once a room has completed matches, its current state file references scorecards that are written once to a room-specific directory. Back up the whole room data directory together. The server can still load the original single-file checkpoints. A rollback to a release that predates compact checkpoints can load the last original file for that room, if present.
 
 Completely disconnected rooms expire after 24 hours by default. Set `ROOM_IDLE_HOURS` to a value from 1 to 168 to change the grace period. `MAX_ROOMS` controls the room limit (default 100, maximum 1000). Expiring a room also removes its checkpoint.
 
@@ -123,6 +125,7 @@ The generator reports classifications that rely on heuristics and players withou
 server/index.js             HTTP, socket connection, and room sessions
 server/handlers/            Auction, trade, lineup, and tournament actions
 server/game.js              Room state, auction lifecycle, standings, and playback
+server/roomWire.js          Compact room updates and recent update replay
 server/cricket.js           Seedable ball-by-ball simulation and fixtures
 server/checkpoints.js       Optional local room recovery
 server/seasons.js           Persistent season snapshots and indexed statistics

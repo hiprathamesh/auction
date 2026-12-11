@@ -9,7 +9,7 @@ const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 const COOKIE = "arena_session";
 const hash = (value) => crypto.createHash("sha256").update(value).digest("hex");
 
-function createIdentityStore(file) {
+function createIdentityStore(file, { cleanupOnRead = true } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
@@ -126,7 +126,7 @@ function createIdentityStore(file) {
   function session(header = "") {
     const token = tokenFromCookie(header);
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
-    cleanup();
+    if (cleanupOnRead) cleanup();
     const row = db
       .prepare(
         "SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?",

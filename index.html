@@ -14,14 +14,17 @@
     <link
       href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
     <script>
       let recoveringPage = false;
+      const retriedPage = new URL(window.location.href).searchParams.has("_arena_reload");
       function recoverPage() {
         if (recoveringPage) return;
         recoveringPage = true;
         const url = new URL(window.location.href);
-        if (!url.searchParams.has("_arena_reload")) {
+        if (!retriedPage) {
           url.searchParams.set("_arena_reload", Date.now());
           window.location.replace(url);
           return;

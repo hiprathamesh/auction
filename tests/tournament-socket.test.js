@@ -8,6 +8,7 @@ const game = require("../server/game");
 const { createCheckpointStore } = require("../server/checkpoints");
 const database = require("../data/players.json");
 const { startServer, nextEvent, nextRoom } = require("./helpers/server");
+const { unpackBall } = require("../shared/room-wire.mjs");
 
 test(
   "trades, removal, lineups, skipped matches and playoffs stay consistent",
@@ -69,7 +70,10 @@ test(
     });
     const sockets = [];
     for (let index = 0; index < 5; index += 1) {
-      const socket = await server.connect();
+      const socket = await server.connect(
+        undefined,
+        index >= 2 ? { auth: { roomWire: 2 } } : undefined,
+      );
       const joined = nextEvent(socket, "room:joined");
       socket.emit("room:rejoin", {
         code: room.code,
@@ -144,6 +148,10 @@ test(
           host,
           (snapshot) => snapshot.currentMatch?.liveScore?.balls === 0,
         );
+        const compactBall =
+          state.matchCount === 0
+            ? nextEvent(sockets[2], "simulation:ball")
+            : null;
         assert.equal((await choose(winner, matchId, "bat")).ok, true);
         assert.equal(
           (await opening).currentMatch.liveScore.battingTeamId,
@@ -151,6 +159,21 @@ test(
         );
         if (state.matchCount === 0)
           assert.equal((await choose(winner, matchId, "bowl")).ok, false);
+        if (compactBall) {
+          const packet = await compactBall;
+          assert.ok(Array.isArray(packet));
+          const ball = unpackBall(packet);
+          assert.equal(ball.battingTeamId, winnerId);
+          assert.equal(typeof ball.commentary, "string");
+          const viewer = sockets[2];
+          const updated = nextEvent(viewer, "room:update");
+          const synced = await viewer.timeout(2000).emitWithAck("room:sync", {
+            version: viewer.testRoom.version,
+            ball: "missed-live-delivery",
+          });
+          assert.equal(synced.repaired, true);
+          assert.ok((await updated).currentMatch.recentBalls.length);
+        }
         const next = nextRoom(
           host,
           (snapshot) =>

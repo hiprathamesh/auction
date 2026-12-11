@@ -110,6 +110,10 @@ test(
       await page.close();
     }
     const page = await browser.newPage();
+    const requested = [];
+    page.on("request", (request) =>
+      requested.push(new URL(request.url()).pathname),
+    );
     await page.route("https://analytics.example.invalid/**", (route) =>
       route.abort("namenotresolved"),
     );
@@ -134,6 +138,13 @@ test(
       page.getByRole("button", { name: "Join a room" }),
     ).toBeVisible();
     await expect(page).toHaveURL(server.url + "/");
+    assert.ok(
+      !requested.some((pathname) =>
+        /^\/assets\/(?:AuctionScreen|ResultsScreen|LineupScreen|SimulationScreen)-/.test(
+          pathname,
+        ),
+      ),
+    );
     await page.close();
   },
 );
