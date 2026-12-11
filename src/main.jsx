@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { socket, waitForConnection } from "./socket";
 import { money, getTeam } from "./lib/format";
+import { useAuctionBid } from "./lib/useAuctionBid";
 import {
   initialRoomCode,
   readRoomSession,
@@ -248,6 +249,15 @@ function App() {
   const [appOnline, setAppOnline] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const roomVersion = useRef(null);
+  const roomPhase = useRef(null);
+  const syncRoom = useRef(() => {});
+  const { sendBid, bidFeedback } = useAuctionBid({
+    code: room?.code,
+    userId: meId,
+    online: appOnline,
+    connectionId: socket.id,
+    syncRoom,
+  });
 
   const me = useMemo(
     () => room?.users?.find((u) => u.id === meId) || null,
@@ -296,6 +306,60 @@ function App() {
     let request = 0;
     let ready = false;
     let reconnectTimer;
+    let syncRequest = null;
+    let lastRoomActivity = 0;
+    let joinedConnection = false;
+    syncRoom.current = (requireFreshState = false) => {
+      if (!joinedConnection || !socket.connected || !attachedSeat.current)
+        return;
+      if (requireFreshState) setAppOnline(false);
+      if (syncRequest) return syncRequest;
+      const socketId = socket.id;
+      const seat = attachedSeat.current;
+      const started = performance.now();
+      syncRequest = socket
+        .timeout(2500)
+        .emitWithAck("room:sync", { version: roomVersion.current })
+        .then((result) => {
+          if (socket.id !== socketId || attachedSeat.current !== seat) return;
+          if (
+            !result?.ok ||
+            roomVersion.current === null ||
+            roomVersion.current < result.version
+          )
+            throw new Error("Room state could not be synchronized.");
+          lastRoomActivity = performance.now();
+          setAppOnline(true);
+        })
+        .catch(() => {
+          if (
+            socket.id === socketId &&
+            attachedSeat.current === seat &&
+            lastRoomActivity <= started
+          ) {
+            socket.disconnect().connect();
+          }
+        })
+        .finally(() => {
+          if (syncRequest === currentSync) syncRequest = null;
+        });
+      const currentSync = syncRequest;
+      return currentSync;
+    };
+    const checkVisibleRoom = () => {
+      if (document.visibilityState === "visible") syncRoom.current();
+    };
+    const checkIdleRoom = window.setInterval(() => {
+      const phase = roomPhase.current;
+      const needsFrequentChecks =
+        !phase || phase === "lobby" || phase === "auction";
+      if (
+        attachedSeat.current &&
+        performance.now() - lastRoomActivity >=
+          (needsFrequentChecks ? 3000 : 15000)
+      )
+        checkVisibleRoom();
+    }, 1000);
     const finishRestore = () => {
       setSeatStatus(null);
       setAppOnline(true);
@@ -306,6 +370,13 @@ function App() {
         joinToken: getPendingJoin(code),
       });
       if (request !== currentRequest || result?.joined) return;
+      if (result?.code === "ROOM_IDENTITY_REQUIRED") {
+        finishRestore();
+        setView("identity");
+        setIdentity(null);
+        setError(result.message);
+        return;
+      }
       if (!result?.ok) throw new Error(result?.message);
       finishRestore();
       attachedSeat.current = null;
@@ -315,7 +386,7 @@ function App() {
       setSeatOffer(result.seat);
       setError(result.seat ? "" : fallback || "");
     };
-    restoreSeat.current = async (code, explicit = false) => {
+    restoreSeat.current = async (code, explicit = false, retried = false) => {
       desiredRoom.current = code;
       const currentRequest = ++request;
       setSeatOffer(null);
@@ -359,6 +430,8 @@ function App() {
           setAppOnline(socket.connected);
           return;
         }
+        if (socket.connected && !retried)
+          return restoreSeat.current(code, explicit, true);
         setSeatStatus("retry");
         setAppOnline(socket.connected && !attachedSeat.current);
         setError(
@@ -398,6 +471,8 @@ function App() {
     };
     const onDisconnected = (reason) => {
       request++;
+      syncRequest = null;
+      joinedConnection = false;
       setAppOnline(false);
       const code = desiredRoom.current;
       if (seatAction.current?.joining) setJoinStatus("connecting");
@@ -426,6 +501,9 @@ function App() {
       seatAction.current = null;
       setJoinStatus(null);
       roomVersion.current = null;
+      roomPhase.current = null;
+      joinedConnection = true;
+      lastRoomActivity = performance.now();
       desiredRoom.current = code;
       replacedRoom.current = null;
       const saved = readRoomSession(code);
@@ -449,13 +527,18 @@ function App() {
       setRoomUrl(code);
       setHostRecoveryToken(session.hostRecoveryToken || "");
       setSeatOffer(null);
-      finishRestore();
+      setSeatStatus(null);
+      setAppOnline(false);
       setView("room");
       setError("");
       setNotice(host ? "Host session connected." : "You joined the room.");
     };
     const onUpdate = (next) => {
+      if (next.code !== attachedSeat.current?.code) return;
       roomVersion.current = next.version;
+      roomPhase.current = next.phase;
+      lastRoomActivity = performance.now();
+      setAppOnline(true);
       setRoom(next);
       const score = next.currentMatch?.live && next.currentMatch.liveScore;
       setCurrentBall(score ? { ...score, score: score.runs } : null);
@@ -464,11 +547,21 @@ function App() {
         setMatchBanner({ championId: next.championId });
     };
     const onPatch = (patch) => {
+      if (!attachedSeat.current) return;
+      if (
+        patch &&
+        roomVersion.current !== null &&
+        patch.version <= roomVersion.current
+      )
+        return;
       if (!patch || roomVersion.current !== patch.previousVersion) {
-        if (socket.connected) socket.emit("room:sync");
+        syncRoom.current(true);
         return;
       }
       roomVersion.current = patch.version;
+      if (patch.changes?.phase) roomPhase.current = patch.changes.phase;
+      lastRoomActivity = performance.now();
+      setAppOnline(true);
       setRoom((previous) =>
         previous
           ? { ...previous, ...patch.changes, version: patch.version }
@@ -676,10 +769,17 @@ function App() {
     socket.on("simulation:inningsEnd", onInningsEnd);
     socket.on("simulation:matchEnd", onMatchEnd);
     socket.on("simulation:champion", onChampion);
+    document.addEventListener("visibilitychange", checkVisibleRoom);
+    window.addEventListener("pageshow", checkVisibleRoom);
+    window.addEventListener("online", checkVisibleRoom);
     if (socket.connected) onConnected();
     return () => {
       request++;
       window.clearTimeout(reconnectTimer);
+      window.clearInterval(checkIdleRoom);
+      document.removeEventListener("visibilitychange", checkVisibleRoom);
+      window.removeEventListener("pageshow", checkVisibleRoom);
+      window.removeEventListener("online", checkVisibleRoom);
       socket.off("connect", onConnected);
       socket.off("disconnect", onDisconnected);
       socket.off("connect_error", onConnectError);
@@ -745,8 +845,7 @@ function App() {
     setError("");
     emitAction("room:create", { name: displayName, teamId });
   };
-  const retrySeat = async () => {
-    const code = roomCode.trim().toUpperCase();
+  const requestSeat = async (code) => {
     desiredRoom.current = code;
     if (socket.connected) return restoreSeat.current(code, true);
     resumeRequested.current = true;
@@ -758,6 +857,12 @@ function App() {
       setSeatStatus("retry");
       setError("Couldn’t reach the server. Try the connection again.");
     }
+  };
+  const retrySeat = () => requestSeat(roomCode.trim().toUpperCase());
+  const openActiveRoom = (code) => {
+    cancelRestore.current();
+    setRoomCode(code);
+    requestSeat(code);
   };
   const joinRoom = async () => {
     if (seatAction.current) return;
@@ -897,6 +1002,7 @@ function App() {
   );
   const canBid = Boolean(
     appOnline &&
+    bidFeedback?.kind !== "pending" &&
     room?.phase === "auction" &&
     currentLot &&
     !room.auctionPaused &&
@@ -928,6 +1034,7 @@ function App() {
   const isMyRtmArmed = Boolean(isMyRtmHolder && rtmIsOnForMe);
   const canMarkOut = Boolean(
     appOnline &&
+    bidFeedback?.kind !== "pending" &&
     room?.phase === "auction" &&
     currentLot &&
     !room.auctionPaused &&
@@ -949,26 +1056,8 @@ function App() {
     (!currentLot?.player?.overseas || myOverseas < 8),
   );
   const placeBid = (multiplier) => {
-    if (!socket.connected || !canBidAt(multiplier)) return;
-    const actionId =
-      globalThis.crypto?.randomUUID?.() ||
-      `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    socket.timeout(5000).emit(
-      "auction:bid",
-      {
-        lotId: currentLot.id,
-        multiplier,
-        expectedBid: bidPriceFor(multiplier),
-        actionId,
-      },
-      (error, result) => {
-        if (error)
-          setError(
-            "The bid was not confirmed. Check the current lot before trying again.",
-          );
-        else if (!result?.ok && result?.message) setError(result.message);
-      },
-    );
+    if (canBidAt(multiplier))
+      void sendBid(currentLot, multiplier, bidPriceFor(multiplier));
   };
 
   const copyInvite = async () => {
@@ -1300,6 +1389,7 @@ function App() {
             seatOffer,
             retrySeat,
             recoverSeat,
+            openActiveRoom,
             dismissSeatRecovery: () => {
               cancelRestore.current();
               setView("join");
@@ -1349,6 +1439,7 @@ function App() {
             isMyBid,
             canBidAt,
             placeBid,
+            bidFeedback,
             isMyOut,
             legendLimitReached,
             nextBid,

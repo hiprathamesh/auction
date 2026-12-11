@@ -16,6 +16,7 @@ const { expireInactiveRooms } = require("./roomLifecycle");
 const { safeOn } = require("./safeEvents");
 const { createSeasonStore, makeSeasonSnapshot } = require("./seasons");
 const { createIdentityStore, COOKIE, SESSION_MS } = require("./identity");
+const { createAuctionMetrics } = require("./auctionMetrics");
 const zlib = require("node:zlib");
 
 const PORT = Number(process.env.PORT || 4173);
@@ -56,6 +57,7 @@ const io = new Server(server, {
 });
 const rooms = new Map();
 const socketByUser = new Map();
+let shuttingDown = false;
 const seatRecoveryKey = crypto.randomBytes(32);
 const seasonDatabasePath = process.env.SEASONS_DB_PATH
   ? path.resolve(process.env.SEASONS_DB_PATH)
@@ -145,14 +147,16 @@ const maxRooms = Math.max(
   1,
   Math.min(1000, Number(process.env.MAX_ROOMS) || 100),
 );
+const metrics = createAuctionMetrics(process.env.NODE_ENV === "production");
 const checkpoints = createCheckpointStore({
   enabled: process.env.ROOM_CHECKPOINTS === "1",
   directory: process.env.ROOM_DATA_DIR
     ? path.resolve(process.env.ROOM_DATA_DIR)
     : path.join(ROOT, ".local", "rooms"),
+  observeWrite: metrics.checkpoint,
 });
 function registerRoom(room) {
-  room.saveCheckpoint = checkpoints.save;
+  if (checkpoints.enabled) room.saveCheckpoint = checkpoints.save;
   room.recordCompletedSeason = () => recordCompletedSeason(room);
   room.findPlayer = (id) => playersById.get(id);
   room.verifySeatIdentity = (user) => {
@@ -192,6 +196,27 @@ app.get("/api/players/count", (_req, res) =>
 );
 app.get("/api/identity", (req, res) => {
   res.set("Cache-Control", "no-store").json({ id: signedIn(req) });
+});
+app.get("/api/identity/rooms", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  const identityId = signedIn(req);
+  if (!identityId)
+    return res.status(401).json({ error: "Sign in to see your rooms." });
+  const seats = [];
+  for (const room of rooms.values()) {
+    if (room.phase === "complete") continue;
+    const user = room.users.find(
+      (candidate) => candidate.identityId === identityId,
+    );
+    if (user) {
+      seats.push({
+        code: room.code,
+        teamName: user.teamName,
+        phase: room.phase,
+      });
+    }
+  }
+  return res.json({ rooms: seats.reverse() });
 });
 app.post(
   "/api/identity",
@@ -594,6 +619,11 @@ app.use(
         res.setHeader("Cache-Control", "no-cache");
       else if (file.includes(`${path.sep}assets${path.sep}`))
         res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      else if (path.dirname(file) === path.join(DIST, "player-portraits"))
+        res.setHeader(
+          "Cache-Control",
+          "public, max-age=86400, stale-while-revalidate=86400",
+        );
     },
   }),
 );
@@ -645,9 +675,7 @@ app.use("/assets", (_req, res) =>
 app.get(
   /^\/player-portraits\/([a-z0-9-]+)\.(?:jpe?g|png|avif)$/,
   (req, res) => {
-    const photo = DB.players.find(
-      (player) => player.id === req.params[0],
-    )?.photo;
+    const photo = playersById.get(req.params[0])?.photo;
     if (photo?.endsWith(".webp")) return res.redirect(photo);
     return res.sendStatus(404);
   },
@@ -753,7 +781,10 @@ function resumePendingJoin(socket, room, joinToken, acknowledge) {
     validCredential(candidate, joinToken),
   );
   if (!user) return false;
-  if (room.settings.identifiedOnly && !hasSeatIdentity(socket, user)) {
+  if (
+    (user.identityId || room.settings.identifiedOnly) &&
+    !hasSeatIdentity(socket, user)
+  ) {
     roomFailure(
       socket,
       acknowledge,
@@ -805,6 +836,13 @@ function joinSocket(socket, room, user, reconnectToken, hostRecoveryToken) {
   game.assignUser(socket, room, user);
   socket.join(room.code);
   socketByUser.set(user.id, socket.id);
+  metrics.event(
+    "seat",
+    socket,
+    room,
+    user,
+    previousSocket ? "replaced" : "attached",
+  );
   socket.emit("room:joined", {
     roomCode: room.code,
     userId: user.id,
@@ -858,6 +896,7 @@ io.on("connection", (socket) => {
     "host:skipPlayer",
     "lobby:retain",
     "auction:bid",
+    "auction:bidStatus",
     "auction:rtmToggle",
     "auction:out",
     "trade:propose",
@@ -872,6 +911,7 @@ io.on("connection", (socket) => {
   let eventWindow = Date.now();
   let eventCount = 0;
   socket.use((packet, next) => {
+    if (shuttingDown) return;
     const [event, payload] = packet;
     const now = Date.now();
     if (now - eventWindow >= 1000) {
@@ -943,6 +983,7 @@ io.on("connection", (socket) => {
           !Number.isFinite(payload.expectedBid) ||
           (payload.multiplier !== undefined &&
             typeof payload.multiplier !== "number"))) ||
+      (event === "auction:bidStatus" && !stringField("actionId")) ||
       (event === "auction:rtmToggle" &&
         (!stringField("lotId") || typeof payload.enabled !== "boolean")) ||
       (event === "auction:out" && !stringField("lotId")) ||
@@ -1157,7 +1198,10 @@ io.on("connection", (socket) => {
         "ROOM_SEAT_INVALID",
         "Your saved seat credentials could not be verified. Identify yourself to recover it.",
       );
-    if (room.settings.identifiedOnly && !hasSeatIdentity(socket, user))
+    if (
+      (user.identityId || room.settings.identifiedOnly) &&
+      !hasSeatIdentity(socket, user)
+    )
       return roomFailure(
         socket,
         acknowledge,
@@ -1168,11 +1212,24 @@ io.on("connection", (socket) => {
     if (typeof acknowledge === "function") acknowledge({ ok: true });
   });
 
-  onAction("room:sync", () => {
+  onAction("room:sync", (payload, acknowledge) => {
     const { room, user } = getRoomAndUser(socket);
-    if (!room || !user)
-      return emitError(socket, "Rejoin the room to synchronize.");
-    game.sendSnapshot(socket, room, user);
+    if (!room || !user) {
+      return roomFailure(
+        socket,
+        acknowledge,
+        "ROOM_SEAT_INVALID",
+        "Rejoin the room to synchronize.",
+      );
+    }
+    const version = room.publicVersion || 0;
+    const repaired = payload?.version !== version;
+    if (repaired) {
+      metrics.event("sync", socket, room, user, "snapshot");
+      game.sendSnapshot(socket, room, user);
+    }
+    if (typeof acknowledge === "function")
+      acknowledge({ ok: true, version, repaired });
   });
 
   onAction("host:recordSeason", (acknowledgement) => {
@@ -1235,12 +1292,12 @@ io.on("connection", (socket) => {
     joinSocket(socket, room, host, reconnectToken, hostRecoveryToken);
   });
 
-  onAction("host:rotateRecovery", () => {
+  onAction("host:rotateRecovery", async () => {
     const { room, user } = getRoomAndUser(socket);
     if (!verifyHost(socket, room, user)) return;
     const hostRecoveryToken = newCredential();
     room.hostRecoveryHash = credentialHash(hostRecoveryToken);
-    room.saveCheckpoint?.(room);
+    await room.saveCheckpoint?.(room);
     socket.emit("host:recoveryToken", { hostRecoveryToken });
   });
 
@@ -1529,17 +1586,20 @@ io.on("connection", (socket) => {
     verifyHost,
     emitError,
     setNotice,
+    metrics,
   };
   registerAuctionHandlers(handlerContext);
   registerTradeHandlers(handlerContext);
   registerLineupHandlers(handlerContext);
   registerTournamentHandlers(handlerContext);
 
-  onAction("disconnect", () => {
+  onAction("disconnect", (reason) => {
+    if (shuttingDown) return;
     const { room, user } = getRoomAndUser(socket);
     if (socketByUser.get(socket.data.userId) === socket.id)
       socketByUser.delete(socket.data.userId);
     if (room && user && user.socketId === socket.id) {
+      metrics.event("seat", socket, room, user, reason);
       // A refresh or Wi-Fi drop should not delete a player's team.
       user.connected = false;
       if (user.socketId === socket.id) user.socketId = null;
@@ -1553,6 +1613,19 @@ io.on("connection", (socket) => {
     }
   });
 });
+
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  clearInterval(cleanupInterval);
+  for (const room of rooms.values()) {
+    if (room.phase === "auction" && room.currentLot) checkpoints.save(room);
+    game.cleanupTimers(room);
+  }
+  await Promise.all([io.close(), checkpoints.flush()]);
+}
+process.once("SIGTERM", shutdown);
+process.once("SIGINT", shutdown);
 
 server.listen(PORT, process.env.HOST || "0.0.0.0", () => {
   console.log(`IPL Auction Arena running on http://localhost:${PORT}`);

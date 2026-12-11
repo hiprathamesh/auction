@@ -62,7 +62,7 @@ test(
     }
     room.phase = "auctionResults";
     room.settings.tradesEnabled = true;
-    createCheckpointStore({ enabled: true, directory }).save(room);
+    await createCheckpointStore({ enabled: true, directory }).save(room);
     const server = await startServer(t, {
       ROOM_CHECKPOINTS: "1",
       ROOM_DATA_DIR: directory,

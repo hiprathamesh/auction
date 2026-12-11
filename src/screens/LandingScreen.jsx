@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { TeamLogo } from "../components/Brand";
 import { PinField } from "../components/PinField";
 import { socket } from "../socket";
@@ -32,6 +32,7 @@ export function LandingScreen(props) {
     retrySeat,
     recoverSeat,
     dismissSeatRecovery,
+    openActiveRoom,
   } = props;
   const [identityInput, setIdentityInput] = useState("");
   const [pin, setPin] = useState("");
@@ -41,6 +42,22 @@ export function LandingScreen(props) {
   const [currentPin, setCurrentPin] = useState("");
   const [newPin, setNewPin] = useState("");
   const [pinChanged, setPinChanged] = useState(false);
+  const [activeRooms, setActiveRooms] = useState(null);
+  useEffect(() => {
+    if (!identity) return;
+    const controller = new AbortController();
+    fetch("/api/identity/rooms", { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error("Couldn’t load your active rooms.");
+        return response.json();
+      })
+      .then(({ rooms }) => setActiveRooms({ identity, rooms }))
+      .catch(() => {
+        if (!controller.signal.aborted)
+          setActiveRooms({ identity, rooms: [], unavailable: true });
+      });
+    return () => controller.abort();
+  }, [identity]);
   const canIdentify =
     /^[a-z][a-z0-9]{3,31}$/.test(identityInput) &&
     pin.length === 4 &&
@@ -190,6 +207,32 @@ export function LandingScreen(props) {
             Identity
           </button>
         </div>
+        {!seatOffer &&
+          !seatStatus &&
+          identity &&
+          activeRooms?.identity === identity &&
+          (activeRooms.rooms.length ? (
+            <section
+              className="identity-panel room-seat-panel"
+              aria-label="Your active rooms"
+            >
+              <h2>Your active rooms</h2>
+              {activeRooms.rooms.map(({ code, teamName }) => (
+                <button
+                  key={code}
+                  className="button secondary full-button"
+                  disabled={Boolean(joinStatus)}
+                  onClick={() => openActiveRoom(code)}
+                >
+                  Resume {teamName} · {code}
+                </button>
+              ))}
+            </section>
+          ) : activeRooms.unavailable && view === "identity" ? (
+            <p role="status">
+              Couldn’t load your active rooms. You can still use your room link.
+            </p>
+          ) : null)}
         {seatOffer || seatStatus ? (
           <div className="identity-panel room-seat-panel">
             <div role="status">

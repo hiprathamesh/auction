@@ -61,7 +61,7 @@ test("private RTM activation is visible only to its holder", async (t) => {
     rtmHolderUserId: "user-0",
     rtmOptInUserId: null,
   };
-  createCheckpointStore({ enabled: true, directory }).save(room);
+  await createCheckpointStore({ enabled: true, directory }).save(room);
   const server = await startServer(t, {
     ROOM_CHECKPOINTS: "1",
     ROOM_DATA_DIR: directory,
@@ -207,7 +207,7 @@ test("retention and RTM use the latest recorded squads across franchise changes"
     database,
   );
   room.setOrder = ["SP2"];
-  createCheckpointStore({ enabled: true, directory }).save(room);
+  await createCheckpointStore({ enabled: true, directory }).save(room);
   const server = await startServer(t, {
     ROOM_CHECKPOINTS: "1",
     ROOM_DATA_DIR: directory,

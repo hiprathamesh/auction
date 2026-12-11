@@ -80,7 +80,7 @@ test(
     );
     const firstSeed = room.liveResult.simulationSeed;
     assert.equal(
-      createCheckpointStore({ enabled: true, directory }).save(room),
+      await createCheckpointStore({ enabled: true, directory }).save(room),
       true,
     );
     game.cleanupTimers(room);

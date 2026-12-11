@@ -1514,6 +1514,10 @@ details[open] > .arena-disclosure::after {
   object-position: 50% 24%;
   border-radius: inherit;
   transform: none;
+  opacity: 0;
+}
+.player-avatar-large .player-portrait-img.is-loaded {
+  opacity: 1;
 }
 .player-avatar-large .player-avatar-fallback {
   position: relative;
@@ -1523,9 +1527,6 @@ details[open] > .arena-disclosure::after {
   font-weight: 800;
   letter-spacing: -0.08em;
   transform: rotate(2deg);
-}
-.player-avatar-fallback.is-hidden {
-  display: none;
 }
 .player-avatar-large i {
   z-index: 3;
@@ -1751,6 +1752,11 @@ details[open] > .arena-disclosure::after {
   flex: 1 1 auto;
   width: auto;
   min-width: 0;
+}
+.bid-feedback {
+  margin: 8px 0;
+  color: #d0d8e6;
+  font-size: 0.85rem;
 }
 .bid-multiplier-button {
   flex: 0 0 49px;

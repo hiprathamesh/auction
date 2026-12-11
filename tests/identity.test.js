@@ -83,6 +83,31 @@ test("restricted rooms require a verified identity for new and saved seats", asy
     const host = await server.connect(hostCookie);
     const owner = await createRoom(host);
     const code = owner.roomCode;
+    const activeRooms = (cookie) =>
+      fetch(server.url + "/api/identity/rooms", {
+        headers: cookie ? { Cookie: cookie } : {},
+      });
+    assert.equal((await activeRooms()).status, 401);
+    const otherCookie = await identify("anotherowner");
+    assert.deepEqual(await (await activeRooms(otherCookie)).json(), {
+      rooms: [],
+    });
+    const ownRooms = await activeRooms(hostCookie);
+    assert.equal(ownRooms.headers.get("cache-control"), "no-store");
+    assert.deepEqual(
+      (await ownRooms.json()).rooms.map((room) => room.code),
+      [code],
+    );
+    assert.equal(
+      (
+        await rejected(guest, "room:rejoin", {
+          code,
+          userId: owner.userId,
+          reconnectToken: owner.reconnectToken,
+        })
+      ).code,
+      "ROOM_IDENTITY_REQUIRED",
+    );
     const guestSeat = await joinRoom(guest, code);
     assert.match(
       (await rejected(host, "host:settings", { identifiedOnly: true })).message,

@@ -29,6 +29,8 @@ The room code controls entry to the game; anyone with the code can try to join. 
 
 Each seat has a private reconnect credential stored in the player's browser. Refreshing or reconnecting restores the seat while the room exists. Opening the same seat in another tab replaces the older connection. An invite link and public user ID do not grant control of another seat.
 
+If you joined with an identity, sign in with the same ID and PIN on another device. Under **Your active rooms**, choose your franchise and confirm **Continue with my seat**. The server restores your existing squad, purse, and progress. This does not require the original invite link, browser storage, or a host recovery code. Guests can reconnect with their saved browser credentials.
+
 The host can open **Host recovery and transfer** in the game, save the private recovery code, generate a new code, or transfer host control to a connected player. Anyone who has both the room code and recovery code can reclaim the host seat, so keep the recovery code private. After recovery or transfer, the old recovery code is invalidated.
 
 Rooms are held in memory by default. A server restart therefore ends existing games unless optional checkpoints are enabled. In PowerShell:
@@ -39,6 +41,8 @@ npm start
 ```
 
 Checkpoints are written locally to `.local/rooms/`, which is ignored by Git. Set `ROOM_DATA_DIR` to use another directory. Checkpoints contain game state and credential verifiers, so keep that directory private. When restored, auctions and active tournament simulations are paused for the host to resume. A restored live match may replay some animation from the most recent checkpoint; completed results are not counted twice. Checkpoint write failures are logged, and local checkpointing cannot guarantee recovery from every disk or power failure.
+
+Checkpoint files are written in the background and replaced atomically. The service finishes queued writes on a normal shutdown. With checkpointing enabled, the bid acknowledgement waits for the checkpoint write. If the write fails, the live room reports that restart recovery may be incomplete.
 
 Completely disconnected rooms expire after 24 hours by default. Set `ROOM_IDLE_HOURS` to a value from 1 to 168 to change the grace period. `MAX_ROOMS` controls the room limit (default 100, maximum 1000). Expiring a room also removes its checkpoint.
 
@@ -59,6 +63,8 @@ Older season snapshots have display names but no verified identity IDs. After a 
 The VM uses `ops/auction-arena.service` with data and releases under `/home/ubuntu/projects/auction-arena`. Its `current` symlink selects the active release, `runtime/` contains Node.js, and `data/` holds persistent state. Cloudflare Tunnel serves `https://auction-vm.nik.am.in` from the loopback listener on port 4173. A successful **Quality checks** workflow on a push to `main` triggers **Deploy to Oracle VM**. GitHub builds the production bundle and dependencies on its runner, then streams the release over SSH. The VM deploy key is restricted to the fixed `ops/receive-release.sh` command. That command backs up the databases, switches releases, restarts the service, and checks health. If a release fails, it restores the previous release and database backups. Persistent archives, identities, owner keys, room checkpoints, and the tunnel token are outside the release directory and are never shipped to GitHub.
 
 GitHub Actions uses the `VM_DEPLOY_HOST` repository variable and the `VM_DEPLOY_PRIVATE_KEY` and `VM_A1_KNOWN_HOSTS` secrets. The corresponding public key is installed in the VM's `ubuntu` authorized keys with `/usr/local/bin/auction-receive-release` as its forced command. Pushes may briefly restart live rooms. Checkpointing lets the host resume after a restart.
+
+The production journal includes minute-by-minute `auction-reliability` summaries when there is room activity or elevated event-loop delay. They include checkpoint timings, room resyncs, seat connections, and bid outcomes by transport. Room and seat aliases are pseudonymous and reset when the process restarts.
 ## Development and checks
 
 Run the API/socket server and Vite separately:

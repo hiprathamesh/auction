@@ -134,6 +134,17 @@ test("idle auction countdown does not repeatedly send room snapshots", async (t)
   assert.equal(snapshots, 0);
   assert.equal(patches, 0);
   assert.ok(lot.timerRemainingMs > 0);
+  const version = host.testRoom.version;
+  const sync = (previous) =>
+    host.timeout(2000).emitWithAck("room:sync", { version: previous });
+  assert.deepEqual(await sync(version), { ok: true, version, repaired: false });
+  assert.equal(snapshots, 0);
+  assert.deepEqual(await sync(version - 1), {
+    ok: true,
+    version,
+    repaired: true,
+  });
+  assert.equal(snapshots, 1);
 });
 
 test("duplicate bid action IDs are idempotent and changed prices are rejected", async (t) => {
@@ -157,11 +168,18 @@ test("duplicate bid action IDs are idempotent and changed prices are rejected", 
   };
   const submit = () =>
     new Promise((resolve) => host.emit("auction:bid", bid, resolve));
-  assert.equal((await submit()).ok, true);
-  assert.equal((await submit()).ok, true);
-  const rejected = nextEvent(peer, "app:error");
-  peer.emit("auction:bid", { ...bid, actionId: "stale-price-test" });
-  assert.match((await rejected).message, /price changed/i);
+  const accepted = await submit();
+  assert.equal(accepted.ok, true);
+  assert.deepEqual(await submit(), accepted);
+  const receipt = (socket, actionId) =>
+    socket.timeout(2000).emitWithAck("auction:bidStatus", { actionId });
+  assert.deepEqual((await receipt(host, bid.actionId)).receipt, accepted);
+  assert.equal((await receipt(peer, bid.actionId)).receipt, null);
+  const stale = { ...bid, actionId: "stale-price-test" };
+  const rejected = await peer.timeout(2000).emitWithAck("auction:bid", stale);
+  assert.equal(rejected.code, "STALE_PRICE");
+  assert.match(rejected.message, /price changed/i);
+  assert.deepEqual((await receipt(peer, stale.actionId)).receipt, rejected);
 });
 
 test("a temporarily disconnected eligible bidder retains the remaining bid window", async (t) => {
@@ -503,6 +521,13 @@ test("an optional checkpoint restores an auction paused with its private seat cr
   update = nextRoom(host, (room) => Boolean(room.currentLot));
   host.emit("host:startAuction");
   const before = await update;
+  const actionId = "bid-before-restart";
+  const accepted = await host.timeout(2000).emitWithAck("auction:bid", {
+    lotId: before.currentLot.id,
+    expectedBid: before.currentLot.basePrice,
+    actionId,
+  });
+  assert.equal(accepted.ok, true);
   const exited = once(firstServer.child, "exit");
   firstServer.child.kill();
   await exited;
@@ -520,5 +545,10 @@ test("an optional checkpoint restores an auction paused with its private seat cr
   assert.equal(room.phase, "auction");
   assert.equal(room.auctionPaused, true);
   assert.equal(room.currentLot.id, before.currentLot.id);
+  assert.equal(room.currentLot.currentBidderId, seat.userId);
+  const result = await recoveredHost
+    .timeout(2000)
+    .emitWithAck("auction:bidStatus", { actionId });
+  assert.deepEqual(result.receipt, accepted);
   assert.ok(!JSON.stringify(room).includes(seat.reconnectToken));
 });

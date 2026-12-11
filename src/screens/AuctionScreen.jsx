@@ -1,6 +1,36 @@
+import { useEffect, useState } from "react";
 import { TeamLogo } from "../components/Brand";
 import { AuctionTimer } from "../components/AuctionTimer";
 import { playerPath, playerStrengths } from "../lib/format";
+
+function PlayerPortrait({ player }) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <>
+      {player.photo && (
+        <img
+          className={`player-portrait-img${loaded ? " is-loaded" : ""}`}
+          src={player.photo}
+          alt={`Portrait of ${player.name}`}
+          decoding="async"
+          fetchpriority="high"
+          onLoad={() => setLoaded(true)}
+          onError={() => setLoaded(false)}
+        />
+      )}
+      {!loaded && (
+        <span className="player-avatar-fallback" aria-hidden="true">
+          {player.name
+            .split(" ")
+            .map((part) => part[0])
+            .slice(0, 2)
+            .join("")
+            .toUpperCase()}
+        </span>
+      )}
+    </>
+  );
+}
 
 export function AuctionScreen(props) {
   const {
@@ -20,6 +50,7 @@ export function AuctionScreen(props) {
     isMyBid,
     canBidAt,
     placeBid,
+    bidFeedback,
     isMyOut,
     legendLimitReached,
     nextBid,
@@ -43,6 +74,12 @@ export function AuctionScreen(props) {
     kickUser,
     hostAction,
   } = props;
+  useEffect(() => {
+    if (!room.nextPortrait) return;
+    const next = new Image();
+    next.fetchPriority = "low";
+    next.src = room.nextPortrait;
+  }, [room.nextPortrait]);
   const profileHref = currentLot ? playerPath(currentLot.player.id) : null;
   const strengths =
     room.settings.showRatings && currentLot
@@ -254,31 +291,10 @@ export function AuctionScreen(props) {
                     : me?.teamColor,
                 }}
               >
-                {currentLot.player.photo && (
-                  <img
-                    className="player-portrait-img"
-                    src={currentLot.player.photo}
-                    alt={`Portrait of ${currentLot.player.name}`}
-                    loading="eager"
-                    decoding="async"
-                    onError={(event) => {
-                      event.currentTarget.style.display = "none";
-                      event.currentTarget.parentElement
-                        ?.querySelector(".player-avatar-fallback")
-                        ?.classList.remove("is-hidden");
-                    }}
-                  />
-                )}
-                <span
-                  className={`player-avatar-fallback${currentLot.player.photo ? " is-hidden" : ""}`}
-                >
-                  {currentLot.player.name
-                    .split(" ")
-                    .map((x) => x[0])
-                    .slice(0, 2)
-                    .join("")
-                    .toUpperCase()}
-                </span>
+                <PlayerPortrait
+                  key={currentLot.player.id}
+                  player={currentLot.player}
+                />
                 <i>
                   {currentLot.player.legend
                     ? "LEGEND"
@@ -351,7 +367,11 @@ export function AuctionScreen(props) {
                   disabled={!canBidAt(1)}
                   onClick={() => placeBid(1)}
                 >
-                  {isMyOut ? (
+                  {bidFeedback?.kind === "pending" ? (
+                    "BID PENDING…"
+                  ) : !appOnline ? (
+                    "RECONNECTING…"
+                  ) : isMyOut ? (
                     "OUT FOR THIS PLAYER"
                   ) : isMyBid ? (
                     "YOU ARE THE HIGHEST BIDDER"
@@ -392,6 +412,11 @@ export function AuctionScreen(props) {
                   </button>
                 ))}
               </div>
+              {bidFeedback && (
+                <p className="bid-feedback" role="status">
+                  {bidFeedback.message}
+                </p>
+              )}
               <button
                 className={`button out-button ${isMyOut ? "marked-out" : ""}`}
                 disabled={!canMarkOut}
@@ -512,6 +537,11 @@ export function AuctionScreen(props) {
             <div className="glass-card player-auction-card">
               <div className="loading-ring" />
               <h3>Preparing next player…</h3>
+              {bidFeedback && (
+                <p className="bid-feedback" role="status">
+                  {bidFeedback.message}
+                </p>
+              )}
             </div>
           )}
           {notice && (

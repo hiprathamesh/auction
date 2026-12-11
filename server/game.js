@@ -486,6 +486,8 @@ function publicRoom(room, viewerId) {
               basePrice,
             }))
         : [],
+    nextPortrait:
+      room.phase === "auction" ? (room.auctionQueue[0]?.photo ?? null) : null,
     auctionLotsDone: room.lotHistory.length,
     auctionPaused: room.auctionPaused,
     simulationPaused: Boolean(room.simulationPaused),
@@ -1939,15 +1941,21 @@ function broadcast(io, room, announce = true, syncPrivateState = announce) {
   }
   room.publicVersion = nextVersion;
   room.publicFieldVersions = fields;
-  const checkpointSaved = room.saveCheckpoint?.(room);
-  if (checkpointSaved === false && !room.checkpointWarning) {
-    room.checkpointWarning = true;
-    io.to(room.code).emit("app:error", {
-      message:
-        "The local checkpoint could not be saved. Play can continue, but restart recovery may be incomplete.",
-    });
-  } else if (checkpointSaved === true) {
-    room.checkpointWarning = false;
+  if (room.saveCheckpoint) {
+    const write = room.saveCheckpoint(room);
+    if (room.checkpointWrite !== write) {
+      room.checkpointWrite = write;
+      Promise.resolve(write).then((saved) => {
+        if (room.destroyed || Boolean(room.checkpointWarning) === !saved)
+          return;
+        room.checkpointWarning = !saved;
+        if (!saved)
+          io.to(room.code).emit("app:error", {
+            message:
+              "The local checkpoint could not be saved. Play can continue, but restart recovery may be incomplete.",
+          });
+      });
+    }
   }
   if (!previousFields)
     io.to(room.code).emit("room:update", { ...snapshot, version: nextVersion });

@@ -284,7 +284,9 @@ test(
     const { room, token } = sampleRoom();
     room.settings.recordSeason = true;
     const roomDir = path.join(directory, "rooms");
-    createCheckpointStore({ enabled: true, directory: roomDir }).save(room);
+    await createCheckpointStore({ enabled: true, directory: roomDir }).save(
+      room,
+    );
     const server = await startServer(t, {
       ROOM_CHECKPOINTS: "1",
       ROOM_DATA_DIR: roomDir,

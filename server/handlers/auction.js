@@ -8,10 +8,27 @@ module.exports = function registerHandlers({
   verifyHost,
   emitError,
   setNotice,
+  metrics,
 }) {
+  onAction("auction:bidStatus", async ({ actionId }, acknowledge) => {
+    if (typeof acknowledge !== "function") return;
+    const { room, user } = getRoomAndUser(socket);
+    if (!room || !user) return acknowledge({ ok: false });
+    const key = `${user.id}:${actionId}`;
+    const receipt =
+      room.recentBidActions?.get(key) ??
+      room.recentBidRejections?.get(key) ??
+      null;
+    if (receipt?.ok) await room.checkpointWrite;
+    acknowledge({
+      ok: true,
+      receipt,
+    });
+  });
+
   onAction(
     "auction:bid",
-    (
+    async (
       {
         multiplier: requestedMultiplier = 1,
         lotId,
@@ -21,38 +38,61 @@ module.exports = function registerHandlers({
       acknowledgement,
     ) => {
       const { room, user } = getRoomAndUser(socket);
-      const reject = (message) => {
-        emitError(socket, message);
-        if (typeof acknowledgement === "function")
-          acknowledgement({ ok: false, message });
+      const respond = (receipt) => {
+        if (typeof acknowledgement === "function") acknowledgement(receipt);
+        else if (!receipt.ok) emitError(socket, receipt.message);
       };
-      if (!room || !user) return reject("Rejoin the room to bid.");
+      if (!room || !user)
+        return respond({
+          ok: false,
+          code: "ROOM_SEAT_INVALID",
+          message: "Rejoin the room to bid.",
+        });
       if (!/^[A-Za-z0-9_-]{8,128}$/.test(actionId))
-        return reject("Invalid bid action.");
+        return respond({
+          ok: false,
+          code: "INVALID_ACTION",
+          message: "Invalid bid action.",
+        });
       room.recentBidActions ||= new Map();
+      room.recentBidRejections ||= new Map();
       const actionKey = `${user.id}:${actionId}`;
-      if (room.recentBidActions.has(actionKey)) {
-        if (typeof acknowledgement === "function")
-          acknowledgement(room.recentBidActions.get(actionKey));
-        return;
+      const previous =
+        room.recentBidActions.get(actionKey) ??
+        room.recentBidRejections.get(actionKey);
+      if (previous) {
+        if (previous.ok) await room.checkpointWrite;
+        return respond(previous);
       }
+      const reject = (code, message) => {
+        const receipt = { ok: false, code, message };
+        room.recentBidRejections.set(actionKey, receipt);
+        if (room.recentBidRejections.size > 256)
+          room.recentBidRejections.delete(
+            room.recentBidRejections.keys().next().value,
+          );
+        metrics.event("bid", socket, room, user, code);
+        respond(receipt);
+      };
       if (room.phase !== "auction" || room.auctionPaused || !room.currentLot)
-        return reject("Bidding is not open right now.");
+        return reject("BIDDING_CLOSED", "Bidding is not open right now.");
       const lot = room.currentLot;
       if (lot.id !== lotId)
         return reject(
+          "STALE_LOT",
           "The auction lot has changed. Review the current player before bidding.",
         );
       if (!room.auctionEndsAt || Date.now() >= room.auctionEndsAt)
-        return reject("This lot has closed.");
+        return reject("LOT_CLOSED", "This lot has closed.");
       if (lot.currentBidderId === user.id)
-        return reject("You are already the highest bidder.");
+        return reject("ALREADY_LEADING", "You are already the highest bidder.");
       if ((lot.outUserIds || []).includes(user.id))
         return reject(
+          "MARKED_OUT",
           "You are out for this player and cannot bid again until the next lot.",
         );
       if (user.squad.length >= game.MAX_SQUAD)
-        return reject("Your squad is full (25 players).");
+        return reject("SQUAD_LIMIT", "Your squad is full (25 players).");
       if (
         lot.player.legend &&
         user.squad.filter((p) => p.legend).length >=
@@ -63,6 +103,7 @@ module.exports = function registerHandlers({
             ? "unlimited"
             : game.getLegendAuctionLimit(room.settings);
         return reject(
+          "LEGEND_LIMIT",
           `Your squad has reached the ${limit}-legend auction limit.`,
         );
       }
@@ -70,24 +111,33 @@ module.exports = function registerHandlers({
         lot.player.overseas &&
         user.squad.filter((p) => p.overseas).length >= game.MAX_OVERSEAS
       )
-        return reject("Your squad has reached the 8-player overseas limit.");
+        return reject(
+          "OVERSEAS_LIMIT",
+          "Your squad has reached the 8-player overseas limit.",
+        );
       const multiplier = Number(requestedMultiplier);
       if (
         multiplier !== 1 &&
         !(room.settings.bidMultipliers || []).includes(multiplier)
       )
-        return reject("This bid multiplier is not enabled by the host.");
+        return reject(
+          "MULTIPLIER_DISABLED",
+          "This bid multiplier is not enabled by the host.",
+        );
       const bid = game.calculateBidAmount(lot, multiplier);
       if (Math.abs(bid - expectedBid) > 1e-6)
         return reject(
+          "STALE_PRICE",
           "The bid price changed. Review the updated amount and bid again.",
         );
       if (lot.currentBidderId ? bid <= lot.currentBid : bid < lot.basePrice)
         return reject(
+          "INVALID_AMOUNT",
           "Your bid must be at least the base price and higher than any existing bid.",
         );
       if (user.purse + 1e-6 < bid)
         return reject(
+          "PURSE_LIMIT",
           `You need ₹${bid.toFixed(2)} Cr to bid at ${multiplier}x.`,
         );
       lot.currentBid = bid;
@@ -130,7 +180,9 @@ module.exports = function registerHandlers({
       game.applyAutoSkips(room);
       if (!game.settleUncontestedLot(io, room))
         game.broadcast(io, room, true, true);
-      if (typeof acknowledgement === "function") acknowledgement(accepted);
+      metrics.event("bid", socket, room, user, "accepted");
+      await room.checkpointWrite;
+      respond(accepted);
     },
   );
 

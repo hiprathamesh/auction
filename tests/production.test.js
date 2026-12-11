@@ -51,6 +51,16 @@ test(
     assert.equal(missing.status, 404);
     assert.match(missing.headers.get("content-type"), /text\/plain/);
     assert.equal(missing.headers.get("cache-control"), "no-store");
+    const portrait = await fetch(
+      server.url + "/player-portraits/rohit-sharma.webp",
+    );
+    assert.equal(portrait.status, 200);
+    assert.equal(portrait.headers.get("content-type"), "image/webp");
+    assert.match(portrait.headers.get("cache-control"), /max-age=86400/);
+    assert.match(
+      portrait.headers.get("cache-control"),
+      /stale-while-revalidate/,
+    );
     assert.equal(
       (await fetch(new URL("/favicon.ico", server.url))).status,
       404,

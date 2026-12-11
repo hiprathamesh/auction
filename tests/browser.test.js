@@ -60,6 +60,73 @@ test(
     });
     const host = await hostContext.newPage();
     const friend = await friendContext.newPage();
+    let hostUpgraded = false;
+    let interruptedBid = false;
+    let queriedReceipt = false;
+    host.on("request", (request) => {
+      if (
+        request.url().includes("/socket.io/") &&
+        request.postData()?.includes('["auction:bidStatus",')
+      )
+        queriedReceipt = true;
+    });
+    await host.routeWebSocket("**/socket.io/**", (client) => {
+      const backendSocket = client.connectToServer();
+      let bidAck;
+      client.onMessage((message) => {
+        if (message === "5") hostUpgraded = true;
+        if (typeof message === "string") {
+          const bid = /^42(\d+)\["auction:bid",/.exec(message);
+          if (bid) bidAck = `43${bid[1]}[`;
+          if (/^42\d+\["auction:bidStatus",/.test(message))
+            queriedReceipt = true;
+        }
+        backendSocket.send(message);
+      });
+      backendSocket.onMessage((message) => {
+        if (
+          !interruptedBid &&
+          bidAck &&
+          typeof message === "string" &&
+          message.startsWith(bidAck)
+        ) {
+          interruptedBid = true;
+          void client.close({
+            code: 1012,
+            reason: "Test disconnect after acceptance",
+          });
+          void backendSocket.close();
+          return;
+        }
+        client.send(message);
+      });
+    });
+    const bidAttempts = [];
+    let droppedBidAck = false;
+    let friendUpgraded = false;
+    await friend.routeWebSocket("**/socket.io/**", (client) => {
+      const backendSocket = client.connectToServer();
+      const acknowledgements = new Set();
+      client.onMessage((message) => {
+        if (message === "5") friendUpgraded = true;
+        const bid =
+          typeof message === "string" &&
+          /^42(\d+)\["auction:bid",(.+)\]$/.exec(message);
+        if (bid) {
+          acknowledgements.add(bid[1]);
+          bidAttempts.push(JSON.parse(bid[2]).actionId);
+        }
+        backendSocket.send(message);
+      });
+      backendSocket.onMessage((message) => {
+        const ack = typeof message === "string" && /^43(\d+)\[/.exec(message);
+        if (ack && acknowledgements.has(ack[1]) && !droppedBidAck) {
+          droppedBidAck = true;
+          return;
+        }
+        client.send(message);
+      });
+    });
     const errors = [];
     host.on("pageerror", (error) => errors.push(error.message));
     friend.on("pageerror", (error) => errors.push(error.message));
@@ -156,10 +223,14 @@ test(
     await expect(host.locator(".timer-orb strong")).toHaveText(/^[1-6]$/, {
       timeout: 7000,
     });
+    await expect.poll(() => hostUpgraded).toBe(true);
     await host
       .locator(".bid-multiplier-button")
       .filter({ hasText: "×10" })
       .click();
+    await expect(host.locator(".bid-feedback")).toContainText("accepted for");
+    assert.equal(interruptedBid, true);
+    assert.equal(queriedReceipt, true);
     await expect(host.locator(".bid-button")).toContainText("HIGHEST BIDDER");
     await expect(
       friend.locator(".bid-price-line > div:first-child strong"),
@@ -177,7 +248,13 @@ test(
     await expect(friend.locator(".timer-orb strong")).toHaveText(/^[1-6]$/, {
       timeout: 7000,
     });
+    await expect.poll(() => friendUpgraded).toBe(true);
     await friend.locator(".bid-button").click();
+    await expect(friend.locator(".bid-button")).toHaveText("BID PENDING…");
+    await expect(friend.locator(".bid-feedback")).toContainText("accepted for");
+    assert.equal(droppedBidAck, true);
+    assert.equal(bidAttempts.length, 2);
+    assert.equal(bidAttempts[1], bidAttempts[0]);
     await expect(friend.locator(".bid-button")).toContainText("HIGHEST BIDDER");
     await expect(host.locator(".timer-orb strong")).toHaveText(/^(9|10)$/);
     await expect(friend.locator(".timer-orb strong")).toHaveText(/^(9|10)$/);
@@ -250,8 +327,28 @@ test(
     const freshContext = await browser.newContext({
       viewport: { width: 390, height: 844 },
     });
-    await identifyFriend(freshContext);
     const returning = await freshContext.newPage();
+    let returningUpgraded = false;
+    let dropPatches = false;
+    let droppedPatches = 0;
+    await returning.routeWebSocket("**/socket.io/**", (client) => {
+      const backendSocket = client.connectToServer();
+      client.onMessage((message) => {
+        if (message === "5") returningUpgraded = true;
+        backendSocket.send(message);
+      });
+      backendSocket.onMessage((message) => {
+        if (
+          dropPatches &&
+          typeof message === "string" &&
+          message.startsWith('42["room:patch",')
+        ) {
+          droppedPatches++;
+          return;
+        }
+        client.send(message);
+      });
+    });
     await returning.addInitScript((code) => {
       localStorage.setItem(
         `iplRoomSession:${code}`,
@@ -261,7 +358,13 @@ test(
         }),
       );
     }, roomCode);
-    await returning.goto(`${url}/?room=${roomCode}`);
+    await returning.goto(`${url}/?identity=1`);
+    await returning.getByLabel("YOUR ID").fill("auditfriend");
+    await returning.getByLabel("FOUR-DIGIT PIN").fill("8642");
+    await returning.getByRole("button", { name: /^Identify me/ }).click();
+    await returning
+      .getByRole("button", { name: /Resume Mumbai Indians/ })
+      .click();
     await expect(
       returning.getByRole("heading", {
         name: "Continue with your saved seat?",
@@ -296,10 +399,15 @@ test(
     await expect(
       returning.getByRole("button", { name: "Auto Skip ON" }),
     ).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => returningUpgraded).toBe(true);
+    dropPatches = true;
     await hostSkip.click();
     await expect(returning.locator(".auction-player-name")).not.toHaveText(
       name,
+      { timeout: 8500 },
     );
+    assert.ok(droppedPatches > 0);
+    dropPatches = false;
     await expect(returning.locator(".out-button")).toHaveText("YOU’RE OUT");
     await expect(
       returning.getByText("Bidding is paused by the host."),
@@ -339,7 +447,7 @@ test(
     };
     const room = game.createRoom("ABCDE", host, database);
     room.phase = "leagueComplete";
-    createCheckpointStore({ enabled: true, directory }).save(room);
+    await createCheckpointStore({ enabled: true, directory }).save(room);
     const backend = await startServer(t, {
       ROOM_CHECKPOINTS: "1",
       ROOM_DATA_DIR: directory,
