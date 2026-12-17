@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { money } from "../lib/format";
+import { TeamLogo } from "./Brand";
 
-export function AuctionTimer({ lot, paused, bidSeconds }) {
+export function AuctionTimer({ lot, paused, bidSeconds, leader }) {
   const [remaining, setRemaining] = useState(lot.timerRemainingMs || 0);
   useEffect(() => {
     const initial = Math.max(0, lot.timerRemainingMs || 0);
@@ -25,7 +26,21 @@ export function AuctionTimer({ lot, paused, bidSeconds }) {
           <strong>
             {money(lot.currentBidderId ? lot.currentBid : lot.basePrice)}
           </strong>
-          {lot.currentBidderName && <small>by {lot.currentBidderName}</small>}
+          {lot.currentBidderName && (
+            <small className="bid-leader">
+              {leader && (
+                <TeamLogo
+                  teamKey={leader.teamShort}
+                  short={leader.teamShort}
+                  className="bid-leader-crest"
+                  title={leader.teamName}
+                />
+              )}
+              {leader
+                ? `${leader.teamShort} · ${lot.currentBidderName}`
+                : lot.currentBidderName}
+            </small>
+          )}
         </div>
         <div className={`timer-orb ${paused ? "paused" : ""}`}>
           <strong>{paused ? "Ⅱ" : Math.ceil(remaining / 1000)}</strong>
