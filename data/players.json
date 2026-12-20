@@ -2959,9 +2959,9 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 96,
-      "batting": 96,
-      "bowling": 97,
+      "ovr": 91,
+      "batting": 91,
+      "bowling": 90,
       "fielding": 95,
       "basePrice": 2.0,
       "preferredBattingPositions": [
@@ -2975,12 +2975,12 @@
         "bowling": 96
       },
       "skills": {
-        "survival": 98,
-        "rotation": 88,
+        "survival": 91,
+        "rotation": 81,
         "hitting": 99,
-        "prevention": 96,
-        "wickets": 99,
-        "control": 95,
+        "prevention": 89,
+        "wickets": 92,
+        "control": 88,
         "battingPhase": "middle",
         "bowlingPhase": "powerplay"
       }
@@ -3103,9 +3103,9 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 90,
-      "batting": 91,
-      "bowling": 89,
+      "ovr": 88,
+      "batting": 88,
+      "bowling": 86,
       "fielding": 95,
       "basePrice": 2.0,
       "preferredBattingPositions": [
@@ -3120,12 +3120,12 @@
         "bowling": 89
       },
       "skills": {
-        "survival": 90,
-        "rotation": 92,
-        "hitting": 91,
-        "prevention": 94,
-        "wickets": 85,
-        "control": 85,
+        "survival": 87,
+        "rotation": 89,
+        "hitting": 88,
+        "prevention": 91,
+        "wickets": 82,
+        "control": 82,
         "bowlingPhase": "death"
       }
     },
@@ -3248,8 +3248,8 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 91,
-      "batting": 91,
+      "ovr": 89,
+      "batting": 89,
       "bowling": 40,
       "fielding": 93,
       "basePrice": 2.0,
@@ -3263,9 +3263,9 @@
         "bowling": 40
       },
       "skills": {
-        "survival": 90,
-        "rotation": 86,
-        "hitting": 95,
+        "survival": 88,
+        "rotation": 84,
+        "hitting": 93,
         "prevention": 40,
         "wickets": 40,
         "control": 40,
@@ -3280,9 +3280,9 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 93,
-      "batting": 91,
-      "bowling": 94,
+      "ovr": 90,
+      "batting": 88,
+      "bowling": 91,
       "fielding": 93,
       "basePrice": 2.0,
       "preferredBattingPositions": [
@@ -3296,12 +3296,12 @@
         "bowling": 97
       },
       "skills": {
-        "survival": 94,
-        "rotation": 87,
-        "hitting": 91,
-        "prevention": 99,
-        "wickets": 89,
-        "control": 90,
+        "survival": 91,
+        "rotation": 84,
+        "hitting": 88,
+        "prevention": 97,
+        "wickets": 86,
+        "control": 87,
         "battingPhase": "death",
         "bowlingPhase": "death"
       }
@@ -3614,9 +3614,9 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 92,
-      "batting": 94,
-      "bowling": 90,
+      "ovr": 89,
+      "batting": 91,
+      "bowling": 85,
       "fielding": 95,
       "basePrice": 2.0,
       "preferredBattingPositions": [
@@ -3630,12 +3630,12 @@
         "bowling": 83
       },
       "skills": {
-        "survival": 90,
-        "rotation": 90,
+        "survival": 85,
+        "rotation": 85,
         "hitting": 99,
-        "prevention": 92,
-        "wickets": 88,
-        "control": 91,
+        "prevention": 87,
+        "wickets": 83,
+        "control": 86,
         "battingPhase": "death",
         "bowlingPhase": "powerplay"
       }
@@ -4034,9 +4034,9 @@
       "nationality": "Indian",
       "overseas": false,
       "legend": true,
-      "ovr": 90,
+      "ovr": 88,
       "batting": 52,
-      "bowling": 90,
+      "bowling": 88,
       "fielding": 90,
       "basePrice": 2.0,
       "preferredBattingPositions": [],
@@ -4049,9 +4049,9 @@
         "survival": 52,
         "rotation": 52,
         "hitting": 52,
-        "prevention": 91,
-        "wickets": 89,
-        "control": 86,
+        "prevention": 89,
+        "wickets": 87,
+        "control": 84,
         "bowlingPhase": "middle"
       }
     },
@@ -4286,9 +4286,9 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 90,
+      "ovr": 88,
       "batting": 48,
-      "bowling": 90,
+      "bowling": 88,
       "fielding": 90,
       "basePrice": 2.0,
       "preferredBattingPositions": [],
@@ -4301,9 +4301,9 @@
         "survival": 48,
         "rotation": 48,
         "hitting": 48,
-        "prevention": 90,
-        "wickets": 92,
-        "control": 84,
+        "prevention": 88,
+        "wickets": 90,
+        "control": 82,
         "bowlingPhase": "death"
       }
     },
@@ -4315,9 +4315,9 @@
       "nationality": "Overseas",
       "overseas": true,
       "legend": true,
-      "ovr": 91,
-      "batting": 90,
-      "bowling": 91,
+      "ovr": 87,
+      "batting": 86,
+      "bowling": 88,
       "fielding": 93,
       "basePrice": 2.0,
       "preferredBattingPositions": [
@@ -4331,12 +4331,12 @@
         "bowling": 91
       },
       "skills": {
-        "survival": 88,
-        "rotation": 82,
-        "hitting": 96,
-        "prevention": 95,
-        "wickets": 85,
-        "control": 91,
+        "survival": 84,
+        "rotation": 78,
+        "hitting": 92,
+        "prevention": 92,
+        "wickets": 82,
+        "control": 88,
         "battingPhase": "death",
         "bowlingPhase": "middle"
       }
@@ -4571,9 +4571,9 @@
       "nationality": "Indian",
       "overseas": false,
       "legend": true,
-      "ovr": 92,
+      "ovr": 90,
       "batting": 55,
-      "bowling": 92,
+      "bowling": 90,
       "fielding": 90,
       "basePrice": 2.0,
       "preferredBattingPositions": [],
@@ -4586,9 +4586,9 @@
         "survival": 52,
         "rotation": 55,
         "hitting": 57,
-        "prevention": 91,
-        "wickets": 93,
-        "control": 94,
+        "prevention": 89,
+        "wickets": 91,
+        "control": 92,
         "bowlingPhase": "death"
       }
     },
