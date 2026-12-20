@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { usePageState } from "../lib/pageState";
 import metrics from "../../shared/career-metrics.json";
 import {
   Empty,
@@ -59,7 +59,7 @@ export function rankedRows(players, key, scope = "career") {
 
 export function CareerBoards() {
   const state = useData("/api/players");
-  const [group, setGroup] = useState("Batting");
+  const [group, setGroup] = usePageState("group", "Batting");
   if (state.error)
     return (
       <p className="archive-note" role="alert">

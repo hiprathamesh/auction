@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { TeamLogo } from "../components/Brand";
 import {
   LeaderCard,
-  LeagueTable,
+  LeagueTable as PointsTable,
   FinalistsScreen,
   ChampionScreen,
 } from "../components/Tournament";
 
+const LeagueTable = memo(PointsTable);
 function TossPanel({ toss, team, isWinner, paused, onChoose }) {
   const [remaining, setRemaining] = useState(toss.remainingMs);
   const panel = useRef(null);
@@ -17,11 +18,15 @@ function TossPanel({ toss, team, isWinner, paused, onChoose }) {
   useEffect(() => {
     if (paused) return;
     const deadline = performance.now() + toss.remainingMs;
-    const update = () =>
-      setRemaining(Math.max(0, deadline - performance.now()));
+    let timer;
+    function update() {
+      const ms = Math.max(0, deadline - performance.now());
+      setRemaining(ms);
+      if (ms > 0)
+        timer = window.setTimeout(update, Math.ceil(ms % 1000 || 1000));
+    }
     update();
-    const timer = window.setInterval(update, 50);
-    return () => window.clearInterval(timer);
+    return () => window.clearTimeout(timer);
   }, [toss.remainingMs, paused]);
 
   return (
@@ -557,74 +562,75 @@ export function SimulationScreen(props) {
                 <LeagueTable room={room} />
               </div>
             </section>
-            <aside className="sim-rail">
-              <LeaderCard
-                title="ORANGE CAP"
-                accent="orange"
-                value={room.playerLeaders?.orangeCap?.[0]}
-                metric="runs"
-                onClick={() => openStats("orangeCap")}
-              />
-              <LeaderCard
-                title="PURPLE CAP"
-                accent="purple"
-                value={room.playerLeaders?.purpleCap?.[0]}
-                metric="wickets"
-                onClick={() => openStats("purpleCap")}
-              />
-              <LeaderCard
-                title="TOURNAMENT MVP"
-                accent="mvp"
-                value={room.playerLeaders?.mvp?.[0]}
-                metric="mvpScore"
-                onClick={() => openStats("mvp")}
-              />
-              <button
-                className="more-stats-card"
-                onClick={() => openStats("more")}
-              >
-                <span className="stats-icon">▤</span>
-                <span>
-                  <strong>More stats</strong>
-                  <small>Records, form & leaderboards</small>
-                </span>
-                <b>↗</b>
-              </button>
-              <div className="glass-card fixtures-card">
-                <div className="panel-header">
-                  <div>
-                    <span className="section-kicker">RECENT RESULTS</span>
-                    <h3>Last matches</h3>
-                  </div>
-                </div>
-                {room.matchResults
-                  ?.slice(-4)
-                  .reverse()
-                  .map((m) => (
-                    <div className="fixture-result" key={m.id}>
-                      <span className="fixture-round">
-                        {m.round || "LEAGUE"}
-                      </span>
-                      <div>
-                        <strong>
-                          {getTeam(room, m.winnerId)?.teamShort || "TIE"}{" "}
-                          <span>won</span>
-                        </strong>
-                        <small>{m.margin}</small>
-                      </div>
-                      <i>✓</i>
-                    </div>
-                  ))}
-                {!room.matchResults?.length && (
-                  <p className="muted empty-copy">
-                    Results appear here as matches finish.
-                  </p>
-                )}
-              </div>
-            </aside>
+            <MatchRail room={room} getTeam={getTeam} openStats={openStats} />
           </div>
         </>
       )}
     </main>
   );
 }
+
+const MatchRail = memo(function MatchRail({ room, getTeam, openStats }) {
+  return (
+    <aside className="sim-rail">
+      <LeaderCard
+        title="ORANGE CAP"
+        accent="orange"
+        value={room.playerLeaders?.orangeCap?.[0]}
+        metric="runs"
+        onClick={() => openStats("orangeCap")}
+      />
+      <LeaderCard
+        title="PURPLE CAP"
+        accent="purple"
+        value={room.playerLeaders?.purpleCap?.[0]}
+        metric="wickets"
+        onClick={() => openStats("purpleCap")}
+      />
+      <LeaderCard
+        title="TOURNAMENT MVP"
+        accent="mvp"
+        value={room.playerLeaders?.mvp?.[0]}
+        metric="mvpScore"
+        onClick={() => openStats("mvp")}
+      />
+      <button className="more-stats-card" onClick={() => openStats("more")}>
+        <span className="stats-icon">▤</span>
+        <span>
+          <strong>More stats</strong>
+          <small>Records, form & leaderboards</small>
+        </span>
+        <b>↗</b>
+      </button>
+      <div className="glass-card fixtures-card">
+        <div className="panel-header">
+          <div>
+            <span className="section-kicker">RECENT RESULTS</span>
+            <h3>Last matches</h3>
+          </div>
+        </div>
+        {room.matchResults
+          ?.slice(-4)
+          .reverse()
+          .map((m) => (
+            <div className="fixture-result" key={m.id}>
+              <span className="fixture-round">{m.round || "LEAGUE"}</span>
+              <div>
+                <strong>
+                  {getTeam(room, m.winnerId)?.teamShort || "TIE"}{" "}
+                  <span>won</span>
+                </strong>
+                <small>{m.margin}</small>
+              </div>
+              <i>✓</i>
+            </div>
+          ))}
+        {!room.matchResults?.length && (
+          <p className="muted empty-copy">
+            Results appear here as matches finish.
+          </p>
+        )}
+      </div>
+    </aside>
+  );
+});

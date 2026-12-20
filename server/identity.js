@@ -123,15 +123,14 @@ function createIdentityStore(file, { cleanupOnRead = true } = {}) {
         ?.slice(COOKIE.length + 1) || ""
     );
   }
+  const lookupSession = db.prepare(
+    "SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?",
+  );
   function session(header = "") {
     const token = tokenFromCookie(header);
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
     if (cleanupOnRead) cleanup();
-    const row = db
-      .prepare(
-        "SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?",
-      )
-      .get(hash(token), Date.now());
+    const row = lookupSession.get(hash(token), Date.now());
     return row?.user_id || null;
   }
   function logout(header = "") {

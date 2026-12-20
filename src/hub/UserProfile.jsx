@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { usePageState } from "../lib/pageState";
 import { TeamLogo } from "../components/Brand";
 import {
   date,
@@ -231,8 +231,8 @@ function FinishTimeline({ seasons }) {
 
 export function UserProfile({ id }) {
   const state = useData("/api/users/" + encodeURIComponent(id));
-  const [tab, setTab] = useState("Overview");
-  const [selection, setSelection] = useState(null);
+  const [tab, setTab] = usePageState("tab", "Overview");
+  const [selection, setSelection] = usePageState("selection", null);
   if (!state.data) return <Status state={state} />;
   const { seasons, totals } = state.data;
   const latest = seasons[0];

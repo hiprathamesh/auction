@@ -179,7 +179,7 @@ module.exports = function registerHandlers({
       });
       game.applyAutoSkips(room);
       if (!game.settleUncontestedLot(io, room))
-        game.broadcast(io, room, true, true);
+        game.broadcastBid(io, room, rtmInvalidated);
       metrics.event("bid", socket, room, user, "accepted");
       await room.checkpointWrite;
       respond(accepted);

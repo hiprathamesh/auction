@@ -1,5 +1,54 @@
-@import url("https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800;900&family=DM+Sans:wght@400;500;600;700;800&display=swap");
-:root {
+@font-face {
+  font-family: "DM Sans";
+  font-weight: 400 800;
+  font-style: normal;
+  font-display: swap;
+  src: url("@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2")
+    format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+  src: url("@fontsource/barlow-condensed/files/barlow-condensed-latin-500-normal.woff2")
+    format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  src: url("@fontsource/barlow-condensed/files/barlow-condensed-latin-600-normal.woff2")
+    format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("@fontsource/barlow-condensed/files/barlow-condensed-latin-700-normal.woff2")
+    format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+  src: url("@fontsource/barlow-condensed/files/barlow-condensed-latin-800-normal.woff2")
+    format("woff2");
+}
+@font-face {
+  font-family: "Barlow Condensed";
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+  src: url("@fontsource/barlow-condensed/files/barlow-condensed-latin-900-normal.woff2")
+    format("woff2");
+}
+:root.archive-mode {
+  text-rendering: auto;
+  -webkit-font-smoothing: auto;
   font-family: "DM Sans", sans-serif;
   color: #e9eef3;
   background: #0a1018;
@@ -16,21 +65,17 @@ input,
 select {
   font: inherit;
 }
-button,
-a {
+:where(.archive-mode) :is(button, a) {
   -webkit-tap-highlight-color: transparent;
 }
-button {
+:where(.archive-mode) button {
   cursor: pointer;
 }
-a {
+:where(.archive-mode) a {
   color: inherit;
   text-decoration: none;
 }
-button:focus-visible,
-a:focus-visible,
-input:focus-visible,
-select:focus-visible {
+:where(.archive-mode) :is(button, a, input, select):focus-visible {
   outline: 2px solid #fb945f;
   outline-offset: 3px;
 }

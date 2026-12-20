@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { TeamLogo } from "../components/Brand";
 import { AuctionTimer } from "../components/AuctionTimer";
 import { playerPath, playerStrengths } from "../lib/format";
@@ -85,17 +85,6 @@ export function AuctionScreen(props) {
     room.settings.showRatings && currentLot
       ? playerStrengths(currentLot.player)
       : [];
-  const xiSpots = Math.max(0, 11 - (me?.squadCount || 0));
-  const bowlingSpots = Math.max(
-    0,
-    5 - (me?.squad || []).filter((player) => player.bowling >= 60).length,
-  );
-  const squadNeeds = [
-    xiSpots > 0 && `${xiSpots} to reach XI`,
-    !myKeepers && "Keeper needed",
-    bowlingSpots > 0 &&
-      `${bowlingSpots} bowling option${bowlingSpots === 1 ? "" : "s"} to review`,
-  ].filter(Boolean);
   const profileLabel = currentLot
     ? `View ${currentLot.player.name}'s profile`
     : "";
@@ -125,150 +114,23 @@ export function AuctionScreen(props) {
         </div>
       </div>
       <div className="auction-layout">
-        <aside className="glass-card auction-myteam">
-          <div className="myteam-heading">
-            <TeamLogo
-              teamKey={me?.teamShort}
-              short={me?.teamShort}
-              className="team-badge"
-              title={me?.teamName}
-            />
-            <div>
-              <span className="section-kicker">YOUR FRANCHISE</span>
-              <h3>{me?.teamName}</h3>
-              <p>Managed by {me?.name}</p>
-            </div>
-          </div>
-          <div className="purse-display">
-            <span>REMAINING PURSE</span>
-            <strong>{money(me?.purse)}</strong>
-            <div className="purse-bar">
-              <i
-                style={{
-                  width: `${Math.max(0, Math.min(100, ((me?.purse || 0) / room.settings.startingPurse) * 100))}%`,
-                }}
-              />
-            </div>
-            <div className="purse-caption">
-              <span>
-                Spent {money(room.settings.startingPurse - (me?.purse || 0))}
-              </span>
-              <span>{me?.squadCount || 0} / 25 players</span>
-            </div>
-          </div>
-          <div className="squad-mini-meta">
-            <div>
-              <strong>{me?.squadCount || 0}</strong>
-              <span>SQUAD</span>
-            </div>
-            <div>
-              <strong>{myOverseas}/8</strong>
-              <span>OVERSEAS</span>
-            </div>
-            <div>
-              <strong>{myKeepers}</strong>
-              <span>KEEPERS</span>
-            </div>
-            <div>
-              <strong>
-                {myLegendCount}/{legendLimitLabel}
-              </strong>
-              <span>LEGENDS</span>
-            </div>
-          </div>
-          {squadNeeds.length > 0 && (
-            <p className="squad-needs">{squadNeeds.join(" · ")}</p>
-          )}
-          {!!room.upcomingLots?.length && (
-            <details className="upcoming-auction">
-              <summary className="arena-disclosure">
-                <span>Next lots</span>
-              </summary>
-              <div className="upcoming-auction-label">Base price</div>
-              <ol className="upcoming-auction-list">
-                {room.upcomingLots.map((player) => (
-                  <li className="mini-player" key={player.id}>
-                    <span className="role-chip" title={player.role}>
-                      {roleShort[player.role]}
-                    </span>
-                    <div>
-                      <strong title={player.name}>{player.name}</strong>
-                      <span>{player.overseas ? "Overseas" : "Indian"}</span>
-                    </div>
-                    <b>{money(player.basePrice)}</b>
-                  </li>
-                ))}
-              </ol>
-            </details>
-          )}
-          <div className="squad-mini-list">
-            <div className="mini-list-title squad-list-header">
-              YOUR SIGNINGS <span>{me?.squadCount || 0}</span>
-            </div>
-            {me?.squad?.length ? (
-              [
-                ["BATTERS", me.squad.filter((p) => p.role === "Batter")],
-                [
-                  "WICKETKEEPERS",
-                  me.squad.filter((p) => p.role === "Wicketkeeper"),
-                ],
-                [
-                  "ALL-ROUNDERS",
-                  me.squad.filter((p) => p.role === "All-rounder"),
-                ],
-                ["BOWLERS", me.squad.filter((p) => p.role === "Bowler")],
-              ]
-                .filter(([, players]) => players.length)
-                .map(([title, players]) => (
-                  <div className="mini-squad-group" key={title}>
-                    <div className="mini-list-title">
-                      {title}
-                      <span>{players.length}</span>
-                    </div>
-                    {players
-                      .slice()
-                      .sort((a, b) =>
-                        sortPlayer(a, b, room.settings.showRatings),
-                      )
-                      .map((p) => (
-                        <div className="mini-player" key={p.id}>
-                          <span className="role-chip">{roleShort[p.role]}</span>
-                          <div className="mini-player-info">
-                            <strong>{p.name}</strong>
-                            <span>
-                              {p.overseas ? "Overseas" : "Indian"}
-                              {preferredPositions(p).length
-                                ? ` · BAT ${formatPreferredPositions(preferredPositions(p))}`
-                                : ""}
-                              {p.legend ? " · LEGEND" : ""}
-                            </span>
-                            <div className="mini-player-ratings">
-                              <span>
-                                OVR <b>{p.ovr ?? ownSquadOvrs[p.id] ?? "—"}</b>
-                              </span>
-                              <span>
-                                BAT <b>{p.batting ?? "—"}</b>
-                              </span>
-                              <span>
-                                BOWL <b>{p.bowling ?? "—"}</b>
-                              </span>
-                              <span>
-                                FIELD <b>{p.fielding ?? "—"}</b>
-                              </span>
-                            </div>
-                          </div>
-                          <b>
-                            {p.retained ? "Retained" : money(p.purchasePrice)}
-                          </b>
-                        </div>
-                      ))}
-                  </div>
-                ))
-            ) : (
-              <div className="empty-mini">Your first signing is waiting.</div>
-            )}
-          </div>
-        </aside>
+        <MyTeam
+          {...{
+            me,
+            money,
+            myOverseas,
+            myKeepers,
+            myLegendCount,
+            legendLimitLabel,
+            sortPlayer,
+            roleShort,
+            preferredPositions,
+            formatPreferredPositions,
+            ownSquadOvrs,
+            settings: room.settings,
+            upcomingLots: room.upcomingLots,
+          }}
+        />
         <section className="auction-center">
           <div className="current-set-label">
             <span className="set-icon">◇</span>
@@ -412,11 +274,6 @@ export function AuctionScreen(props) {
                   </button>
                 ))}
               </div>
-              {bidFeedback && (
-                <p className="bid-feedback" role="status">
-                  {bidFeedback.message}
-                </p>
-              )}
               <button
                 className={`button out-button ${isMyOut ? "marked-out" : ""}`}
                 disabled={!canMarkOut}
@@ -537,11 +394,11 @@ export function AuctionScreen(props) {
             <div className="glass-card player-auction-card">
               <div className="loading-ring" />
               <h3>Preparing next player…</h3>
-              {bidFeedback && (
-                <p className="bid-feedback" role="status">
-                  {bidFeedback.message}
-                </p>
-              )}
+            </div>
+          )}
+          {bidFeedback?.kind === "notice" && (
+            <div className="toast error-toast bid-feedback" role="alert">
+              {bidFeedback.message}
             </div>
           )}
           {notice && (
@@ -777,3 +634,169 @@ export function AuctionScreen(props) {
     </main>
   );
 }
+
+// Lot-only updates preserve these references, even in a full ten-team room.
+const MyTeam = memo(function MyTeam({
+  me,
+  money,
+  myOverseas,
+  myKeepers,
+  myLegendCount,
+  legendLimitLabel,
+  sortPlayer,
+  roleShort,
+  preferredPositions,
+  formatPreferredPositions,
+  ownSquadOvrs,
+  settings,
+  upcomingLots,
+}) {
+  const xiSpots = Math.max(0, 11 - (me?.squadCount || 0));
+  const bowlingSpots = Math.max(
+    0,
+    5 - (me?.squad || []).filter((player) => player.bowling >= 60).length,
+  );
+  const squadNeeds = [
+    xiSpots > 0 && `${xiSpots} to reach XI`,
+    !myKeepers && "Keeper needed",
+    bowlingSpots > 0 &&
+      `${bowlingSpots} bowling option${bowlingSpots === 1 ? "" : "s"} to review`,
+  ].filter(Boolean);
+  return (
+    <aside className="glass-card auction-myteam">
+      <div className="myteam-heading">
+        <TeamLogo
+          teamKey={me?.teamShort}
+          short={me?.teamShort}
+          className="team-badge"
+          title={me?.teamName}
+        />
+        <div>
+          <span className="section-kicker">YOUR FRANCHISE</span>
+          <h3>{me?.teamName}</h3>
+          <p>Managed by {me?.name}</p>
+        </div>
+      </div>
+      <div className="purse-display">
+        <span>REMAINING PURSE</span>
+        <strong>{money(me?.purse)}</strong>
+        <div className="purse-bar">
+          <i
+            style={{
+              width: `${Math.max(0, Math.min(100, ((me?.purse || 0) / settings.startingPurse) * 100))}%`,
+            }}
+          />
+        </div>
+        <div className="purse-caption">
+          <span>Spent {money(settings.startingPurse - (me?.purse || 0))}</span>
+          <span>{me?.squadCount || 0} / 25 players</span>
+        </div>
+      </div>
+      <div className="squad-mini-meta">
+        <div>
+          <strong>{me?.squadCount || 0}</strong>
+          <span>SQUAD</span>
+        </div>
+        <div>
+          <strong>{myOverseas}/8</strong>
+          <span>OVERSEAS</span>
+        </div>
+        <div>
+          <strong>{myKeepers}</strong>
+          <span>KEEPERS</span>
+        </div>
+        <div>
+          <strong>
+            {myLegendCount}/{legendLimitLabel}
+          </strong>
+          <span>LEGENDS</span>
+        </div>
+      </div>
+      {squadNeeds.length > 0 && (
+        <p className="squad-needs">{squadNeeds.join(" · ")}</p>
+      )}
+      {!!upcomingLots?.length && (
+        <details className="upcoming-auction">
+          <summary className="arena-disclosure">
+            <span>Next lots</span>
+          </summary>
+          <div className="upcoming-auction-label">Base price</div>
+          <ol className="upcoming-auction-list">
+            {upcomingLots.map((player) => (
+              <li className="mini-player" key={player.id}>
+                <span className="role-chip" title={player.role}>
+                  {roleShort[player.role]}
+                </span>
+                <div>
+                  <strong title={player.name}>{player.name}</strong>
+                  <span>{player.overseas ? "Overseas" : "Indian"}</span>
+                </div>
+                <b>{money(player.basePrice)}</b>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+      <div className="squad-mini-list">
+        <div className="mini-list-title squad-list-header">
+          YOUR SIGNINGS <span>{me?.squadCount || 0}</span>
+        </div>
+        {me?.squad?.length ? (
+          [
+            ["BATTERS", me.squad.filter((p) => p.role === "Batter")],
+            [
+              "WICKETKEEPERS",
+              me.squad.filter((p) => p.role === "Wicketkeeper"),
+            ],
+            ["ALL-ROUNDERS", me.squad.filter((p) => p.role === "All-rounder")],
+            ["BOWLERS", me.squad.filter((p) => p.role === "Bowler")],
+          ]
+            .filter(([, players]) => players.length)
+            .map(([title, players]) => (
+              <div className="mini-squad-group" key={title}>
+                <div className="mini-list-title">
+                  {title}
+                  <span>{players.length}</span>
+                </div>
+                {players
+                  .slice()
+                  .sort((a, b) => sortPlayer(a, b, settings.showRatings))
+                  .map((p) => (
+                    <div className="mini-player" key={p.id}>
+                      <span className="role-chip">{roleShort[p.role]}</span>
+                      <div className="mini-player-info">
+                        <strong>{p.name}</strong>
+                        <span>
+                          {p.overseas ? "Overseas" : "Indian"}
+                          {preferredPositions(p).length
+                            ? ` · BAT ${formatPreferredPositions(preferredPositions(p))}`
+                            : ""}
+                          {p.legend ? " · LEGEND" : ""}
+                        </span>
+                        <div className="mini-player-ratings">
+                          <span>
+                            OVR <b>{p.ovr ?? ownSquadOvrs[p.id] ?? "—"}</b>
+                          </span>
+                          <span>
+                            BAT <b>{p.batting ?? "—"}</b>
+                          </span>
+                          <span>
+                            BOWL <b>{p.bowling ?? "—"}</b>
+                          </span>
+                          <span>
+                            FIELD <b>{p.fielding ?? "—"}</b>
+                          </span>
+                        </div>
+                      </div>
+                      <b>{p.retained ? "Retained" : money(p.purchasePrice)}</b>
+                    </div>
+                  ))}
+              </div>
+            ))
+        ) : (
+          <div className="empty-mini">Your first signing is waiting.</div>
+        )}
+      </div>
+    </aside>
+  );
+});

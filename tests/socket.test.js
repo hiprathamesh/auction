@@ -188,6 +188,11 @@ test("compact clients receive buyer and lot deltas alongside legacy clients", as
   const seat = await createRoom(host);
   const peer = await server.connect(undefined, { auth: { roomWire: 2 } });
   await joinRoom(peer, seat.roomCode);
+  const packed = await server.connect(undefined, {
+    auth: { roomWire: 2, deltas: 1 },
+  });
+  await joinRoom(packed, seat.roomCode, "Tablet", "RCB");
+  packed.emit("lobby:ready", true);
   const ready = nextRoom(host, (room) =>
     room.users.every((user) => user.ready),
   );
@@ -197,6 +202,7 @@ test("compact clients receive buyer and lot deltas alongside legacy clients", as
   const starting = nextRoom(peer, (room) => room.phase === "auction");
   host.emit("host:startAuction");
   const before = await starting;
+  const packedBid = nextEvent(packed, "room:patch", Array.isArray);
   const bidPatch = nextEvent(
     peer,
     "room:patch",
@@ -214,6 +220,11 @@ test("compact clients receive buyer and lot deltas alongside legacy clients", as
   });
   assert.equal(receipt.ok, true);
   const sent = await bidPatch;
+  assert.deepEqual(
+    require("../shared/room-wire.mjs").unpackPatch(await packedBid),
+    sent,
+  );
+  assert.equal(packed.testRoom.currentLot.currentBidderId, seat.userId);
   assert.equal(sent.changes.currentLot, undefined);
   assert.equal(sent.users, undefined);
   assert.equal((await legacyBid).changes.currentLot.id, before.currentLot.id);
@@ -223,9 +234,11 @@ test("compact clients receive buyer and lot deltas alongside legacy clients", as
     "room:patch",
     (patch) => patch.changes.soldCount === 1,
   );
+  const packedSale = nextRoom(packed, (room) => room.soldCount === 1);
   const legacySale = nextRoom(host, (room) => room.sold.length === 1);
   host.emit("host:skipPlayer", { lotId: before.currentLot.id });
   const sale = await salePatch;
+  assert.deepEqual((await packedSale).users, peer.testRoom.users);
   assert.equal(sale.changes.sold, undefined);
   assert.equal(sale.users.entries.length, 1);
   assert.equal(
@@ -612,4 +625,49 @@ test("an optional checkpoint restores an auction paused with its private seat cr
     .emitWithAck("auction:bidStatus", { actionId });
   assert.deepEqual(result.receipt, accepted);
   assert.ok(!JSON.stringify(room).includes(seat.reconnectToken));
+});
+
+test("a short compact reconnect replays only missed changes and rejects a different stream", async (t) => {
+  const server = await startServer(t);
+  const options = {
+    auth: { roomWire: require("../shared/room-wire.mjs").ROOM_WIRE_VERSION },
+  };
+  const first = await server.connect(null, options);
+  const seat = await createRoom(first);
+  const peer = await server.connect(null, options);
+  const joined = nextRoom(first, (room) => room.users.length === 2);
+  await joinRoom(peer, seat.roomCode);
+  const before = await joined;
+  const left = nextRoom(peer, (room) => !room.users[0].connected);
+  first.disconnect();
+  await left;
+  const ready = nextRoom(peer, (room) => room.users[1].ready);
+  peer.emit("lobby:ready", true);
+  await ready;
+  const second = await server.connect(null, options);
+  second.testRoom = before;
+  const payload = {
+    code: seat.roomCode,
+    userId: seat.userId,
+    reconnectToken: seat.reconnectToken,
+    resume: { streamId: seat.streamId, version: before.version },
+  };
+  const replay = nextEvent(second, "room:replay");
+  let snapshots = 0;
+  second.on("room:update", () => snapshots++);
+  const current = nextRoom(
+    second,
+    (room) => room.users.every((u) => u.connected) && room.users[1].ready,
+  );
+  second.emit("room:rejoin", payload);
+  assert.equal((await replay)[0].previousVersion, before.version);
+  await current;
+  assert.equal(snapshots, 0);
+  const third = await server.connect(null, options);
+  const full = nextEvent(third, "room:update");
+  third.emit("room:rejoin", {
+    ...payload,
+    resume: { ...payload.resume, streamId: "expired" },
+  });
+  assert.equal((await full).users[1].ready, true);
 });

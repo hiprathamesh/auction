@@ -24,7 +24,7 @@ const teamLogoFile = (teamKey) =>
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 export function TeamLogo({ teamKey, short, className = "", title }) {
-  const [format, setFormat] = useState("avif");
+  const [small, setSmall] = useState(true);
   const [failed, setFailed] = useState(false);
   const file = teamLogoFile(teamKey || short);
   if (failed || !file)
@@ -40,10 +40,12 @@ export function TeamLogo({ teamKey, short, className = "", title }) {
       aria-label={title || short}
     >
       <img
-        src={`/logos/${file}.${format}`}
+        decoding="async"
+        fetchpriority="low"
+        src={small ? `/logos/small/${file}.webp` : `/logos/${file}.avif`}
         alt={title || short || "IPL team"}
         onError={() => {
-          if (format === "avif") setFormat("webp");
+          if (small) setSmall(false);
           else setFailed(true);
         }}
       />
@@ -51,7 +53,7 @@ export function TeamLogo({ teamKey, short, className = "", title }) {
   );
 }
 export function IplBrandLogo() {
-  const [format, setFormat] = useState("avif");
+  const [small, setSmall] = useState(true);
   const [failed, setFailed] = useState(false);
   if (failed)
     return (
@@ -63,10 +65,10 @@ export function IplBrandLogo() {
   return (
     <span className="brand-mark brand-mark-image">
       <img
-        src={`/logos/ipl.${format}`}
+        src={small ? "/logos/small/ipl.webp" : "/logos/ipl.avif"}
         alt="IPL"
         onError={() => {
-          if (format === "avif") setFormat("webp");
+          if (small) setSmall(false);
           else setFailed(true);
         }}
       />

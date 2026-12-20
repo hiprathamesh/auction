@@ -56,6 +56,8 @@ The **Identity** tab lets a person register or return with a unique ID (4–32 l
 
 An identified host can enable **Record this season** in the lobby settings. When the season completes, the server saves it automatically; test seasons with the toggle off remain temporary. Identified participants find their own seasons at `/s`, and the host who recorded a season can delete it from its detail page. Anonymous participants stay in the scorecards under their display names, without a profile link. The Hub also links to people previously played with and to player profiles. `/p` lists all players; `/p/<player-id>` aggregates their performance across **all** recorded seasons; `/u/<user-id>` shows a registered manager's linked seasons and squads. Signed-in users can open profiles and season details by direct URL, even for seasons outside their Hub. The season page at `/s/<number>` includes XIs, standings, scorecards, auction results, and season statistics. Batting averages count outs in regular match innings; super-over numbers are excluded.
 
+Opening an existing season archive builds the manager profile and player match log indexes one season at a time. This can add time to the first release check and uses extra SQLite space. The original season snapshots stay intact. Profile and log reads check season visibility at query time.
+
 The archive and identities live on the server in separate SQLite databases: `.local/seasons.sqlite` and `.local/identities.sqlite` by default. Both persist across restarts and are ignored by Git. `SEASONS_DB_PATH` sets the season database path; the identity database lives beside it. Room checkpoints can be stored separately with `ROOM_DATA_DIR`. Back up both SQLite databases using a consistent online backup or while the service is stopped. The VM release process makes a backup before each code deployment, but independent off-VM backups are still advisable.
 
 Older season snapshots have display names but no verified identity IDs. After a person registers, the server owner can link an exact historical display name with `node scripts/link_season_identity.js <season-id> <display-name> <registered-id>` while using the same `SEASONS_DB_PATH` as the running server. Do this only with the person's consent or a reliable match; the command updates both the snapshot and indexed statistics. `scripts/season_portability.js` exports or imports one season without copying a live database. The legacy server owner key is still accepted by the deletion API for server administration, but ordinary hosts delete their newly recorded seasons through their own signed-in session.
@@ -69,17 +71,13 @@ GitHub Actions uses the `VM_DEPLOY_HOST` repository variable and the `VM_DEPLOY_
 The production journal includes minute-by-minute `auction-reliability` summaries when there is room activity or elevated event-loop delay. They include checkpoint timings, room resyncs, seat connections, and bid outcomes by transport. Room and seat aliases are pseudonymous and reset when the process restarts.
 ## Development and checks
 
-Run the API/socket server and Vite separately:
+Start the development client and game server together in one terminal.
 
 ```powershell
-# Terminal 1
-npm run dev:server
-
-# Terminal 2
 npm run dev
 ```
 
-Open `http://localhost:5173`. For remote play, serve the production build on port 4173 rather than exposing the Vite development server.
+Open `http://localhost:5173`. Vite starts the game server on loopback port 4173 by default. To run the backend independently, start `npm run dev:server` first and Vite will reuse it. Restart the process running the backend after editing server code. For remote play, use the production build on port 4173.
 
 ```powershell
 npm run check
@@ -90,6 +88,8 @@ npm run build
 npm audit
 npm run analyze:simulation -- 5000
 ```
+
+Run `npm run benchmark` for local performance comparisons. It builds the production client, times compact bid broadcasts and profile queries with synthetic data, then runs three cold loads against a temporary loopback server. Chromium uses a 390 × 844 viewport, 4× CPU slowdown, 140 ms emulated latency and 200 KB/s download. The app serves its own font files. Form time marks when the display-name input enters the DOM. Online time marks when the connection indicator changes. HTML, game bundles, fonts and logos are reported separately as encoded body bytes. The synthetic bid uses short user IDs, so production bytes vary with names and IDs. Run `node --test tests/performance.test.js` to check packet sizes and decoded snapshots, including late purchases and innings boundaries. These numbers exclude real tunnel routing and geographic latency.
 
 The tests use isolated loopback servers, simulated seasons, and a headless browser. If a local Chromium/Chrome installation is unavailable, install Playwright's browser with `npx playwright install chromium`. The simulation analysis compares identical teams using repeatable seeds and reports pre-super-over ties. GitHub Actions runs the checks on Windows and Linux. The scoped `ws` override in `package.json` supplies a patched WebSocket release to Engine.IO Client while its dependency range remains on `~8.21.0`.
 

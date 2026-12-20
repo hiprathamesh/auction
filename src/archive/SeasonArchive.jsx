@@ -1,3 +1,5 @@
+import { usePageState, usePageScroll } from "../lib/pageState";
+import { preparedPage, pageRequest } from "../lib/pageRequest";
 import { useEffect, useMemo, useState } from "react";
 import { HubHeader } from "../hub/HubLayout";
 import {
@@ -586,7 +588,7 @@ function MatchCard({ season, match, index, selected }) {
 }
 
 function Fixtures({ season, selectedMatch }) {
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = usePageState("filter", "all");
   useEffect(() => {
     if (selectedMatch)
       document
@@ -643,8 +645,8 @@ function Fixtures({ season, selectedMatch }) {
 }
 
 function Statistics({ season }) {
-  const [sort, setSort] = useState("runs");
-  const [query, setQuery] = useState("");
+  const [sort, setSort] = usePageState("sort", "runs");
+  const [query, setQuery] = usePageState("statsQuery", "");
   const records = useMemo(() => {
     const outs = new Map();
     for (const match of season.matches) {
@@ -777,10 +779,10 @@ function Statistics({ season }) {
 }
 
 function Auction({ season }) {
-  const [query, setQuery] = useState("");
-  const [franchise, setFranchise] = useState("");
-  const [set, setSet] = useState("");
-  const [order, setOrder] = useState("lot");
+  const [query, setQuery] = usePageState("auctionQuery", "");
+  const [franchise, setFranchise] = usePageState("franchise", "");
+  const [set, setSet] = usePageState("auctionSet", "");
+  const [order, setOrder] = usePageState("order", "lot");
   const lots = useMemo(() => {
     const { sales, unsold, history } = season.auction;
     const teamByPlayer = new Map(
@@ -1018,8 +1020,10 @@ function SeasonActions({ season, onVisibilityChange }) {
       const result = await response.json();
       if (!response.ok)
         throw new Error(result.error || "Could not update this season.");
-      if (deleting) window.location.assign("/s");
-      else {
+      if (deleting) {
+        history.replaceState(null, "", "/s");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      } else {
         onVisibilityChange(result.hidden);
         close();
         setBusy(false);
@@ -1105,7 +1109,10 @@ function SeasonDetail({ season, onVisibilityChange }) {
   const selectedMatch = season.matches.some((match) => match.id === matchParam)
     ? matchParam
     : null;
-  const [tab, setTab] = useState(selectedMatch ? "fixtures" : "overview");
+  const [tab, setTab] = usePageState(
+    "tab",
+    selectedMatch ? "fixtures" : "overview",
+  );
   const champion = season.champion;
   const leaders = [...season.playerStats];
   const top = (key) =>
@@ -1309,13 +1316,16 @@ function SeasonDetail({ season, onVisibilityChange }) {
 }
 
 export function SeasonArchive({ id }) {
-  const [season, setSeason] = useState(null),
+  const [season, setSeason] = useState(() =>
+      preparedPage("/api/seasons/" + id),
+    ),
     [error, setError] = useState(""),
-    [loading, setLoading] = useState(Boolean(id));
+    [loading, setLoading] = useState(Boolean(id && !season));
+  usePageScroll(Boolean(season));
   useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
-    fetch(`/api/seasons/${id}`, { signal: controller.signal })
+    pageRequest(`/api/seasons/${id}`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok)
           throw new Error(

@@ -335,10 +335,22 @@ test(
             (await read(route, friend.cookie)).json(),
           ),
         );
+      const directoryRead = (cookie, tag = "new") =>
+        fetch(server.url + "/api/players", {
+          headers: { Cookie: cookie, "X-Arena-View": tag },
+        });
+      const firstRead = await directoryRead(friend.cookie);
+      const tag = firstRead.headers.get("X-Arena-View");
+      assert.ok(tag);
+      assert.equal((await directoryRead(friend.cookie, tag)).status, 304);
+      assert.equal((await directoryRead(host.cookie, tag)).status, 200);
       const beforeHide = await friendViews();
       assert.equal((await visibility(true)).status, 401);
       assert.equal((await visibility(true, friend.cookie)).status, 404);
       assert.equal((await visibility(true, host.cookie)).status, 200);
+      const refreshed = await directoryRead(friend.cookie, tag);
+      assert.equal(refreshed.status, 200);
+      assert.notEqual(refreshed.headers.get("X-Arena-View"), tag);
       assert.equal((await visibility(false, friend.cookie)).status, 404);
       assert.equal((await read(seasonPath, friend.cookie)).status, 404);
       assert.equal((await read(ballsPath, friend.cookie)).status, 404);
@@ -465,6 +477,9 @@ test(
         })
       ).json();
       assert.equal(listed.seasons.length, 1);
+      // Large snapshots may still be compressing when the independent HTTP call returns.
+      if (socket.testRoom?.archivedSeasonId !== 1)
+        await nextRoom(socket, (state) => state.archivedSeasonId === 1);
       assert.equal(socket.testRoom.archivedSeasonId, 1);
       const setVisibility = (hidden) =>
         fetch(`${server.url}/api/seasons/1/visibility`, {
@@ -745,6 +760,15 @@ test(
       await pin.fill("23x45");
       await expect(pin).toHaveValue("2345");
       await expect(fresh.locator(".pin-slots span")).toHaveCount(4);
+      await fresh.route(
+        "**/api/identity",
+        (route) => route.fulfill({ status: 502, body: "" }),
+        { times: 1 },
+      );
+      await fresh.getByRole("button", { name: /identify me/i }).click();
+      await expect(fresh.getByRole("alert")).toContainText(
+        "Can’t reach the game server",
+      );
       await fresh.getByRole("button", { name: /identify me/i }).click();
       await expect(
         fresh.getByRole("link", { name: /your hub/i }),
@@ -875,3 +899,32 @@ test(
     }
   },
 );
+
+test("older season archives backfill profiles and refresh them after relinking", (t) => {
+  const file = path.join(temporary(t), "seasons.sqlite");
+  const { room } = sampleRoom();
+  const store = createSeasonStore(file);
+  const snapshot = makeSeasonSnapshot(room);
+  store.save(room.seasonKey, snapshot);
+  const id = snapshot.teams[0].squad[0].id;
+  const profile = store.userSeasons("host44");
+  const log = store.playerMatchLog(id);
+  assert.equal(log.length, 1);
+  store.close();
+  const db = new (require("node:sqlite").DatabaseSync)(file);
+  db.exec("DROP TABLE member_profiles; DROP TABLE player_logs");
+  db.close();
+  assert.deepEqual(store.userSeasons("host44"), profile);
+  assert.deepEqual(store.playerMatchLog(id), log);
+  store.linkMember(1, "user1", "newfriend");
+  assert.equal(
+    store.userSeasons("host44")[0].results[0].opponentId,
+    "newfriend",
+  );
+  assert.deepEqual(store.userSeasons("friend44"), []);
+  store.setHidden(1, "host44", true);
+  assert.deepEqual(store.userSeasons("newfriend"), []);
+  assert.deepEqual(store.playerMatchLog(id), []);
+  assert.deepEqual(store.playerMatchLog(id, "host44"), log);
+  store.close();
+});

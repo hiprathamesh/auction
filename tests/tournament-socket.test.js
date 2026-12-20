@@ -72,7 +72,9 @@ test(
     for (let index = 0; index < 5; index += 1) {
       const socket = await server.connect(
         undefined,
-        index >= 2 ? { auth: { roomWire: 2 } } : undefined,
+        index >= 2
+          ? { auth: { roomWire: 2, deltas: index === 3 ? 1 : undefined } }
+          : undefined,
       );
       const joined = nextEvent(socket, "room:joined");
       socket.emit("room:rejoin", {
@@ -148,6 +150,10 @@ test(
           host,
           (snapshot) => snapshot.currentMatch?.liveScore?.balls === 0,
         );
+        const deltaBall =
+          state.matchCount === 0
+            ? nextEvent(sockets[3], "simulation:ball")
+            : null;
         const compactBall =
           state.matchCount === 0
             ? nextEvent(sockets[2], "simulation:ball")
@@ -163,6 +169,15 @@ test(
           const packet = await compactBall;
           assert.ok(Array.isArray(packet));
           const ball = unpackBall(packet);
+          const delta = await deltaBall;
+          assert.deepEqual(
+            unpackBall(delta, sockets[3].testRoom.currentMatch.liveScore),
+            ball,
+          );
+          assert.equal(unpackBall(delta, null), null);
+          assert.ok(
+            JSON.stringify(delta).length < JSON.stringify(packet).length,
+          );
           assert.equal(ball.battingTeamId, winnerId);
           assert.equal(typeof ball.commentary, "string");
           const viewer = sockets[2];

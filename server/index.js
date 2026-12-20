@@ -19,11 +19,13 @@ const { createIdentityStore, COOKIE, SESSION_MS } = require("./identity");
 const { createIdentityWorker } = require("./identityWorker");
 const { createAuctionMetrics } = require("./auctionMetrics");
 const {
+  roomStream,
   clearRoomReplay,
   compactChannel,
+  deltaChannel,
   supportsCompactRoom,
 } = require("./roomWire");
-const zlib = require("node:zlib");
+const { createWorkerClient } = require("./workerClient");
 
 const PORT = Number(process.env.PORT || 4173);
 const ROOT = path.join(__dirname, "..");
@@ -52,6 +54,13 @@ const io = new Server(server, {
     origin: allowedOrigins.length ? allowedOrigins : true,
     credentials: true,
   },
+  // Compress large snapshots independently. Keep small live updates off zlib.
+  perMessageDeflate: {
+    threshold: 2048,
+    serverNoContextTakeover: true,
+    clientNoContextTakeover: true,
+    zlibDeflateOptions: { level: 3 },
+  },
   maxHttpBufferSize: 64 * 1024,
   allowRequest: (req, callback) => {
     const origin = req.headers.origin;
@@ -70,6 +79,10 @@ const seasonDatabasePath = process.env.SEASONS_DB_PATH
   ? path.resolve(process.env.SEASONS_DB_PATH)
   : path.join(ROOT, ".local", "seasons.sqlite");
 const seasonStore = createSeasonStore(seasonDatabasePath);
+const readArchive = createWorkerClient(
+  require.resolve("./archiveWorker"),
+  seasonDatabasePath,
+);
 const identityDatabasePath = path.join(
   path.dirname(seasonDatabasePath),
   "identities.sqlite",
@@ -235,6 +248,16 @@ const cleanupInterval = setInterval(() => {
 cleanupInterval.unref();
 
 app.disable("x-powered-by");
+// Compress text over the tunnel and for direct LAN clients. Keep credentials
+// and the small, latency-sensitive identity responses out of the compressor.
+const compression = require("compression");
+app.use(
+  compression({
+    threshold: 1024,
+    filter: (req, res) =>
+      !req.path.startsWith("/api/identity") && compression.filter(req, res),
+  }),
+);
 app.get("/api/health", (_req, res) =>
   res.json({
     ok: true,
@@ -243,13 +266,12 @@ app.get("/api/health", (_req, res) =>
   }),
 );
 app.get("/api/teams", (_req, res) => res.json(game.FRANCHISES));
-app.get("/api/players/count", (_req, res) =>
-  res.json({
-    count: DB.players.length,
-    legends: DB.players.filter((p) => p.legend).length,
-    sets: DB.setOrder.length,
-  }),
-);
+const playerPool = {
+  count: DB.players.length,
+  legends: DB.players.filter((p) => p.legend).length,
+  sets: DB.setOrder.length,
+};
+app.get("/api/players/count", (_req, res) => res.json(playerPool));
 app.get("/api/identity", (req, res) => {
   const id = signedIn(req);
   const token = browserCredential(req.headers.cookie);
@@ -266,13 +288,23 @@ app.get("/api/identity", (req, res) => {
       }
     }
   }
-  res.set("Cache-Control", "no-store").json({ id, room: lastRoom });
+  res
+    .set("Cache-Control", "no-store")
+    .json({ id, room: lastRoom, ...initialRooms(req, id) });
 });
 app.get("/api/identity/rooms", (req, res) => {
   res.set("Cache-Control", "no-store");
   const identityId = signedIn(req);
   if (!identityId)
     return res.status(401).json({ error: "Sign in to see your rooms." });
+  return res.json({ rooms: activeRooms(identityId) });
+});
+function initialRooms(req, id) {
+  return id && req.get("X-Arena-Rooms") === "1"
+    ? { rooms: activeRooms(id, true) }
+    : {};
+}
+function activeRooms(identityId, offers = false) {
   const seats = [];
   for (const room of rooms.values()) {
     if (room.phase === "complete") continue;
@@ -284,11 +316,12 @@ app.get("/api/identity/rooms", (req, res) => {
         code: room.code,
         teamName: user.teamName,
         phase: room.phase,
+        ...(offers ? offerSeatRecovery(room, user) : {}),
       });
     }
   }
-  return res.json({ rooms: seats.reverse() });
-});
+  return seats.reverse();
+}
 app.post(
   "/api/identity",
   sameOrigin,
@@ -325,7 +358,9 @@ app.post(
         "Set-Cookie",
         sessionCookie(req, result.token, SESSION_MS / 1000),
       );
-      res.set("Cache-Control", "no-store").json({ id: result.id });
+      res
+        .set("Cache-Control", "no-store")
+        .json({ id: result.id, ...initialRooms(req, result.id) });
     } catch (error) {
       console.error("Could not identify user:", error);
       res.status(500).json({ error: "Identity service is unavailable." });
@@ -383,8 +418,29 @@ app.get("/api/seasons", (req, res) => {
     res.status(500).json({ error: "Season archive is unavailable." });
   }
 });
+// Only reuse an in-tab response after checking both identity and SQLite.
+const releaseId = crypto.randomUUID();
+function unchanged(req, res, viewer) {
+  if (!viewer || !req.get("X-Arena-View")) return false;
+  const tag = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        releaseId,
+        viewer,
+        req.originalUrl,
+        seasonStore.revision(),
+      ]),
+    )
+    .digest("base64url");
+  res.set("Cache-Control", "no-store").set("X-Arena-View", tag);
+  if (req.get("X-Arena-View") !== tag) return false;
+  res.status(304).end();
+  return true;
+}
 app.get("/api/hub", requireIdentity, (req, res) => {
   try {
+    if (unchanged(req, res, req.identityId)) return;
     res.set("Cache-Control", "no-store").json({
       id: req.identityId,
       seasons: seasonStore.listForUser(
@@ -405,6 +461,7 @@ app.get("/api/users/:id", requireIdentity, (req, res) => {
   if (!/^[a-z][a-z0-9]{3,31}$/.test(id) || !identities.exists(id))
     return res.status(404).json({ error: "User not found." });
   try {
+    if (unchanged(req, res, req.identityId)) return;
     const seasons = seasonStore.userSeasons(id, req.identityId);
     res.set("Cache-Control", "no-store").json({
       id,
@@ -424,6 +481,7 @@ app.get("/api/users/:id", requireIdentity, (req, res) => {
 });
 app.get("/api/players", requireIdentity, (req, res) => {
   try {
+    if (unchanged(req, res, req.identityId)) return;
     const leaders = new Map(
       seasonStore
         .playerLeaders(10000, req.identityId)
@@ -443,7 +501,7 @@ app.get("/api/players", requireIdentity, (req, res) => {
       ...statsFor(player.id),
     }));
     for (const [id, leader] of leaders)
-      if (!players.some((player) => player.id === id)) {
+      if (!playersById.has(id)) {
         const latest = seasonStore.playerSeasons(id, req.identityId)[0];
         players.push({
           id,
@@ -468,6 +526,7 @@ app.get("/api/players/:id/matches", requireIdentity, (req, res) => {
   if (!/^[a-z][a-z0-9-]*$/.test(id))
     return res.status(404).json({ error: "Player not found." });
   try {
+    if (unchanged(req, res, req.identityId)) return;
     res
       .set("Cache-Control", "no-store")
       .json({ matches: seasonStore.playerMatchLog(id, req.identityId) });
@@ -489,9 +548,7 @@ function profilePlayer(player) {
 }
 app.get("/api/players/:id", (req, res) => {
   try {
-    const catalogPlayer = DB.players.find(
-      (entry) => entry.id === req.params.id,
-    );
+    const catalogPlayer = playersById.get(req.params.id);
     res.set("Cache-Control", "no-store");
     const identityId = signedIn(req);
     if (!identityId) {
@@ -501,6 +558,7 @@ app.get("/api/players/:id", (req, res) => {
           .json({ error: "Identify yourself to continue." });
       return res.json({ player: profilePlayer(catalogPlayer) });
     }
+    if (unchanged(req, res, identityId)) return;
     const seasons = seasonStore.playerSeasons(req.params.id, identityId);
     const player =
       catalogPlayer ||
@@ -589,50 +647,36 @@ app.get("/api/players/:id", (req, res) => {
 app.get(
   "/api/seasons/:id/matches/:matchId/balls",
   requireIdentity,
-  (req, res) => {
+  async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isSafeInteger(id) || id < 1)
       return res.status(404).json({ error: "Season not found." });
     try {
-      const season = seasonStore.getForViewer(id, req.identityId);
-      const match = season?.matches.find(
-        (entry) => entry.id === req.params.matchId,
+      seasonStore.initialize();
+      const result = await readArchive(
+        "balls",
+        id,
+        req.identityId,
+        req.params.matchId,
       );
-      if (!match) return res.status(404).json({ error: "Match not found." });
-      const expand = (entries) =>
-        (entries || []).map((data) =>
-          data
-            ? JSON.parse(
-                zlib.inflateSync(Buffer.from(data, "base64")).toString("utf8"),
-              )
-            : [],
-        );
-      res.set("Cache-Control", "no-store").json(
-        match.ballByBall
-          ? {
-              innings: expand(match.ballByBall.innings),
-              superOver: expand(match.ballByBall.superOver),
-            }
-          : { innings: [], superOver: [] },
-      );
+      if (!result) return res.status(404).json({ error: "Match not found." });
+      res.set("Cache-Control", "no-store").type("json").send(result);
     } catch (error) {
       console.error("Could not read match deliveries:", error);
       res.status(500).json({ error: "Match deliveries are unavailable." });
     }
   },
 );
-app.get("/api/seasons/:id", requireIdentity, (req, res) => {
+app.get("/api/seasons/:id", requireIdentity, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isSafeInteger(id) || id < 1)
     return res.status(404).json({ error: "Season not found." });
   try {
-    const season = seasonStore.getForViewer(id, req.identityId);
-    if (!season) return res.status(404).json({ error: "Season not found." });
-    season.matches = season.matches.map(({ ballByBall, ...match }) => ({
-      ...match,
-      hasBallByBall: Boolean(ballByBall),
-    }));
-    res.set("Cache-Control", "no-store").json(season);
+    seasonStore.initialize();
+    if (unchanged(req, res, req.identityId)) return;
+    const result = await readArchive("season", id, req.identityId);
+    if (!result) return res.status(404).json({ error: "Season not found." });
+    res.set("Cache-Control", "no-store").type("json").send(result);
   } catch (error) {
     console.error("Could not read season:", error);
     res.status(500).json({ error: "Season archive is unavailable." });
@@ -911,6 +955,15 @@ function validCredential(user, token) {
     crypto.timingSafeEqual(actual, expected)
   );
 }
+function offerSeatRecovery(room, user) {
+  return {
+    recoveryId: recoveryProof(room, user, Date.now() + 5 * 60 * 1000),
+    code: room.code,
+    name: user.name,
+    teamName: user.teamName,
+  };
+}
+
 function recoveryProof(room, user, expiresAt) {
   const proof = crypto
     .createHmac("sha256", seatRecoveryKey)
@@ -954,6 +1007,7 @@ function leaveCurrentRoom(socket) {
   if (!room || !user) return;
   socket.leave(room.code);
   socket.leave(compactChannel(room.code));
+  socket.leave(deltaChannel(room.code));
   if (socketByUser.get(user.id) === socket.id) socketByUser.delete(user.id);
   user.connected = false;
   user.socketId = null;
@@ -963,7 +1017,14 @@ function leaveCurrentRoom(socket) {
   socket.data.userId = null;
   game.broadcast(io, room, false);
 }
-function joinSocket(socket, room, user, reconnectToken, hostRecoveryToken) {
+function joinSocket(
+  socket,
+  room,
+  user,
+  reconnectToken,
+  hostRecoveryToken,
+  resume,
+) {
   if (
     socket.data.roomCode &&
     (socket.data.roomCode !== room.code || socket.data.userId !== user.id)
@@ -1005,7 +1066,11 @@ function joinSocket(socket, room, user, reconnectToken, hostRecoveryToken) {
   room.emptySince = null;
   game.assignUser(socket, room, user);
   socket.join(room.code);
-  if (supportsCompactRoom(socket)) socket.join(compactChannel(room.code));
+  if (supportsCompactRoom(socket)) {
+    socket.join(compactChannel(room.code));
+    if (socket.handshake.auth.deltas === 1)
+      socket.join(deltaChannel(room.code));
+  }
   socketByUser.set(user.id, socket.id);
   metrics.event(
     "seat",
@@ -1014,7 +1079,18 @@ function joinSocket(socket, room, user, reconnectToken, hostRecoveryToken) {
     user,
     previousSocket ? "replaced" : "attached",
   );
+  // Version numbers start over after a restart. Only reuse an in-memory
+  // baseline from the same room instance, after all seat checks have passed.
+  const streamId = supportsCompactRoom(socket) ? roomStream(room) : null;
+  const resumeVersion =
+    streamId &&
+    resume?.streamId === streamId &&
+    Number.isSafeInteger(resume.version) &&
+    ["auction", "lobby"].includes(room.phase)
+      ? resume.version
+      : null;
   socket.emit("room:joined", {
+    ...(streamId && { streamId, resumeVersion }),
     roomCode: room.code,
     userId: user.id,
     hostId: room.hostId,
@@ -1024,7 +1100,16 @@ function joinSocket(socket, room, user, reconnectToken, hostRecoveryToken) {
     ...(reconnectToken ? { reconnectToken } : {}),
     ...(hostRecoveryToken ? { hostRecoveryToken } : {}),
   });
-  game.sendSnapshot(socket, room, user);
+  if (resumeVersion !== null) {
+    const method = game.synchronizeRoom(
+      socket,
+      room,
+      user,
+      resumeVersion,
+      false,
+    );
+    metrics.event("sync", socket, room, user, method);
+  } else game.sendSnapshot(socket, room, user);
   game.broadcast(io, room);
 }
 function normalizeName(name) {
@@ -1055,6 +1140,7 @@ io.on("connection", (socket) => {
   socket.emit("app:connected", {
     ok: true,
     browserSessions: Boolean(socket.request.arenaBrowserHash),
+    pool: playerPool,
   });
   const onAction = (event, handler) => safeOn(socket, event, handler);
 
@@ -1235,15 +1321,6 @@ io.on("connection", (socket) => {
       ? room.users.find((user) => user.identityId === identityId)
       : null;
 
-  function offerSeatRecovery(room, user) {
-    return {
-      recoveryId: recoveryProof(room, user, Date.now() + 5 * 60 * 1000),
-      code: room.code,
-      name: user.name,
-      teamName: user.teamName,
-    };
-  }
-
   onAction("room:findSeat", ({ code, joinToken }, acknowledge) => {
     if (typeof acknowledge !== "function") return;
     const room = rooms.get(code.trim().toUpperCase());
@@ -1373,36 +1450,39 @@ io.on("connection", (socket) => {
     },
   );
 
-  onAction("room:rejoin", ({ code, userId, reconnectToken }, acknowledge) => {
-    const room = rooms.get(code.trim().toUpperCase());
-    if (!room)
-      return roomFailure(
-        socket,
-        acknowledge,
-        "ROOM_NOT_FOUND",
-        "This room is no longer available. Check the room code with the host.",
-      );
-    const user = room && room.users.find((u) => u.id === userId);
-    if (!validCredential(user, reconnectToken))
-      return roomFailure(
-        socket,
-        acknowledge,
-        "ROOM_SEAT_INVALID",
-        "Your saved seat credentials could not be verified. Identify yourself to recover it.",
-      );
-    if (
-      (user.identityId || room.settings.identifiedOnly) &&
-      !hasSeatIdentity(socket, user)
-    )
-      return roomFailure(
-        socket,
-        acknowledge,
-        "ROOM_IDENTITY_REQUIRED",
-        "Identify yourself with the ID you used for this seat to continue.",
-      );
-    joinSocket(socket, room, user, reconnectToken);
-    if (typeof acknowledge === "function") acknowledge({ ok: true });
-  });
+  onAction(
+    "room:rejoin",
+    ({ code, userId, reconnectToken, resume }, acknowledge) => {
+      const room = rooms.get(code.trim().toUpperCase());
+      if (!room)
+        return roomFailure(
+          socket,
+          acknowledge,
+          "ROOM_NOT_FOUND",
+          "This room is no longer available. Check the room code with the host.",
+        );
+      const user = room && room.users.find((u) => u.id === userId);
+      if (!validCredential(user, reconnectToken))
+        return roomFailure(
+          socket,
+          acknowledge,
+          "ROOM_SEAT_INVALID",
+          "Your saved seat credentials could not be verified. Identify yourself to recover it.",
+        );
+      if (
+        (user.identityId || room.settings.identifiedOnly) &&
+        !hasSeatIdentity(socket, user)
+      )
+        return roomFailure(
+          socket,
+          acknowledge,
+          "ROOM_IDENTITY_REQUIRED",
+          "Identify yourself with the ID you used for this seat to continue.",
+        );
+      joinSocket(socket, room, user, reconnectToken, undefined, resume);
+      if (typeof acknowledge === "function") acknowledge({ ok: true });
+    },
+  );
 
   onAction("room:sync", (payload, acknowledge) => {
     const { room, user } = getRoomAndUser(socket);
@@ -1431,7 +1511,12 @@ io.on("connection", (socket) => {
       metrics.event("sync", socket, room, user, method);
     }
     if (typeof acknowledge === "function")
-      acknowledge({ ok: true, version, repaired });
+      acknowledge({
+        ok: true,
+        version,
+        repaired,
+        ...(payload?.clock === true && { serverTime: Date.now() }),
+      });
   });
 
   onAction("host:recordSeason", (acknowledgement) => {
@@ -1616,6 +1701,7 @@ io.on("connection", (socket) => {
       });
       removedSocket.leave(room.code);
       removedSocket.leave(compactChannel(room.code));
+      removedSocket.leave(deltaChannel(room.code));
       removedSocket.data.roomCode = null;
       removedSocket.data.userId = null;
     }
@@ -1837,9 +1923,11 @@ async function shutdown() {
 process.once("SIGTERM", shutdown);
 process.once("SIGINT", shutdown);
 
-server.listen(PORT, process.env.HOST || "0.0.0.0", () => {
+const defaultHost = require.main === module ? "0.0.0.0" : "127.0.0.1";
+server.listen(PORT, process.env.HOST || defaultHost, () => {
   console.log(`IPL Auction Arena running on http://localhost:${PORT}`);
   console.log(
     `Player database loaded: ${DB.players.length} players (${DB.players.filter((p) => p.legend).length} optional legends)`,
   );
 });
+module.exports = server;

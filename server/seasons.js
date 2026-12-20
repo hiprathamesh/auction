@@ -180,9 +180,170 @@ function indexSeason(database, id, season) {
   }
 }
 
+function memberProfile(season, roomUserId) {
+  const team = season.teams.find((entry) => entry.id === roomUserId);
+  const stats = new Map(
+    (season.playerStats || []).map((player) => [player.playerId, player]),
+  );
+  const squad =
+    team?.squad?.map((player) => ({
+      id: player.id,
+      name: player.name,
+      inXi: team.lineup?.includes(player.id) || false,
+      price: player.purchasePrice,
+      retained: player.retained === true || undefined,
+      runs: stats.get(player.id)?.runs || 0,
+      wickets: stats.get(player.id)?.wickets || 0,
+    })) || [];
+  const teams = new Map(season.teams.map((entry) => [entry.id, entry]));
+  const results = season.matches.flatMap((match) => {
+    if (match.homeId !== roomUserId && match.awayId !== roomUserId) return [];
+    const opponent = teams.get(
+      match.homeId === roomUserId ? match.awayId : match.homeId,
+    );
+    return [
+      {
+        matchId: match.id,
+        stage: match.round || "League",
+        playoff: match.type !== "league",
+        opponentId: opponent?.identityId || null,
+        opponentName: opponent?.name,
+        opponentTeam: opponent?.teamName,
+        result: match.winnerId
+          ? match.winnerId === roomUserId
+            ? "win"
+            : "loss"
+          : "tie",
+      },
+    ];
+  });
+  return {
+    squad,
+    finalFinish: finalPlacement(season, roomUserId),
+    results,
+    topScorer:
+      [...squad]
+        .sort((a, b) => b.runs - a.runs)
+        .find((player) => player.runs > 0) || null,
+    topWicketTaker:
+      [...squad]
+        .sort((a, b) => b.wickets - a.wickets)
+        .find((player) => player.wickets > 0) || null,
+  };
+}
+
+function matchLog(season, id, playerId) {
+  const team = season.teams.find((entry) =>
+    entry.squad?.some((player) => player.id === playerId),
+  );
+  if (!team) return [];
+  const teams = new Map(season.teams.map((entry) => [entry.id, entry]));
+  return season.matches.flatMap((match) => {
+    if (match.homeId !== team.id && match.awayId !== team.id) return [];
+    const batting = [],
+      bowling = [];
+    for (const innings of match.innings || []) {
+      const batter = innings.batters?.find(
+        (entry) => entry.player?.id === playerId,
+      );
+      if (batter && (batter.balls || batter.runs || batter.out))
+        batting.push({
+          runs: batter.runs,
+          balls: batter.balls,
+          fours: batter.fours,
+          sixes: batter.sixes,
+          out: batter.out,
+          dismissal: batter.dismissal,
+        });
+      const bowler = innings.bowlers?.find(
+        (entry) => entry.player?.id === playerId,
+      );
+      if (bowler && (bowler.legalBalls || bowler.runs || bowler.wickets))
+        bowling.push({
+          wickets: bowler.wickets,
+          runs: bowler.runs,
+          balls: bowler.legalBalls,
+          maidens: bowler.maidens,
+        });
+    }
+    if (
+      !batting.length &&
+      !bowling.length &&
+      !(
+        match.teamPlans?.find((plan) => plan.userId === team.id)?.lineup ||
+        team.lineup
+      )?.includes(playerId)
+    )
+      return [];
+    const opponent = teams.get(
+      match.homeId === team.id ? match.awayId : match.homeId,
+    );
+    return [
+      {
+        seasonId: id,
+        matchId: match.id,
+        stage: match.round || "League",
+        team: team.teamName,
+        opponent: opponent?.teamName,
+        batting,
+        bowling,
+      },
+    ];
+  });
+}
+
+function indexProfiles(database, id, season) {
+  const member = database.prepare(
+    "INSERT OR REPLACE INTO member_profiles VALUES (?, ?, ?)",
+  );
+  const log = database.prepare(
+    "INSERT OR REPLACE INTO player_logs VALUES (?, ?, ?)",
+  );
+  for (const team of season.teams) {
+    member.run(id, team.id, JSON.stringify(memberProfile(season, team.id)));
+    for (const player of team.squad || [])
+      log.run(id, player.id, JSON.stringify(matchLog(season, id, player.id)));
+  }
+}
+
+function ensureProfiles(database) {
+  // Composite foreign keys invalidate profiles on relinking or deletion.
+  database.exec(`CREATE TABLE IF NOT EXISTS member_profiles (
+    season_id INTEGER NOT NULL, room_user_id TEXT NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY (season_id, room_user_id),
+    FOREIGN KEY (season_id, room_user_id) REFERENCES season_members ON DELETE CASCADE
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS player_logs (
+    season_id INTEGER NOT NULL, player_id TEXT NOT NULL, data TEXT NOT NULL,
+    PRIMARY KEY (season_id, player_id),
+    FOREIGN KEY (season_id, player_id) REFERENCES season_players ON DELETE CASCADE
+  ) WITHOUT ROWID;`);
+  // Backfill one season per transaction to bound memory and allow restart.
+  const missing = database
+    .prepare(
+      `SELECT DISTINCT m.season_id AS id FROM season_members m
+    LEFT JOIN member_profiles p USING (season_id, room_user_id)
+    WHERE p.season_id IS NULL`,
+    )
+    .all();
+  const get = database.prepare("SELECT data FROM seasons WHERE id=?");
+  for (const { id } of missing) {
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const row = get.get(id);
+      if (row) indexProfiles(database, id, JSON.parse(row.data));
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}
+
 function createSeasonStore(file) {
   let db;
-  let leadersCache;
+  const leadersCache = new Map();
+  let leadersVersion;
   function open() {
     if (db) return db;
     const { DatabaseSync } = require("node:sqlite");
@@ -238,6 +399,7 @@ function createSeasonStore(file) {
         }
       }
       opened.exec("PRAGMA foreign_keys=ON");
+      ensureProfiles(opened);
       db = opened;
     } catch (error) {
       opened.close();
@@ -277,8 +439,9 @@ function createSeasonStore(file) {
           Number(hidden),
         );
       indexSeason(database, Number(result.lastInsertRowid), season);
+      indexProfiles(database, Number(result.lastInsertRowid), season);
       database.exec("COMMIT");
-      leadersCache = undefined;
+      leadersCache.clear();
       return { id: Number(result.lastInsertRowid), created: true };
     } catch (error) {
       database.exec("ROLLBACK");
@@ -323,7 +486,7 @@ function createSeasonStore(file) {
     const matched = open()
       .prepare("UPDATE seasons SET hidden = ? WHERE id = ? AND owner_id = ?")
       .run(Number(hidden), id, ownerId).changes;
-    if (matched) leadersCache = undefined;
+    if (matched) leadersCache.clear();
     return matched > 0;
   }
   function latestRoster() {
@@ -364,7 +527,7 @@ function createSeasonStore(file) {
       Number(
         open().prepare("DELETE FROM seasons WHERE id = ?").run(id).changes,
       ) > 0;
-    if (removed) leadersCache = undefined;
+    if (removed) leadersCache.clear();
     return removed;
   }
   function listForUser(userId, before = Number.MAX_SAFE_INTEGER, limit = 24) {
@@ -396,68 +559,16 @@ function createSeasonStore(file) {
   function userSeasons(userId, viewerId = null) {
     return open()
       .prepare(
-        `SELECT s.id, s.completed_at AS completedAt, s.data,
+        `SELECT s.id, s.completed_at AS completedAt, p.data,
       s.champion_name AS championName, s.team_count AS teamCount,
-      m.room_user_id AS roomUserId, m.display_name AS displayName, m.team_name AS teamName, m.team_id AS teamId,
+      m.display_name AS displayName, m.team_name AS teamName, m.team_id AS teamId,
       m.finish AS leagueFinish, m.wins, m.losses, m.champion
       FROM season_members m JOIN seasons s ON s.id=m.season_id
+      JOIN member_profiles p ON p.season_id=m.season_id AND p.room_user_id=m.room_user_id
       WHERE m.identity_id=? AND (s.hidden=0 OR s.owner_id=?) ORDER BY s.id DESC`,
       )
       .all(userId, viewerId)
-      .map(({ data, roomUserId, ...row }) => {
-        const season = JSON.parse(data);
-        const team = season.teams.find((entry) => entry.id === roomUserId);
-        const stats = new Map(
-          (season.playerStats || []).map((player) => [player.playerId, player]),
-        );
-        const squad =
-          team?.squad?.map((player) => ({
-            id: player.id,
-            name: player.name,
-            inXi: team.lineup?.includes(player.id) || false,
-            price: player.purchasePrice,
-            retained: player.retained === true || undefined,
-            runs: stats.get(player.id)?.runs || 0,
-            wickets: stats.get(player.id)?.wickets || 0,
-          })) || [];
-        const teams = new Map(season.teams.map((entry) => [entry.id, entry]));
-        const results = season.matches.flatMap((match) => {
-          if (match.homeId !== roomUserId && match.awayId !== roomUserId)
-            return [];
-          const opponent = teams.get(
-            match.homeId === roomUserId ? match.awayId : match.homeId,
-          );
-          return [
-            {
-              matchId: match.id,
-              stage: match.round || "League",
-              playoff: match.type !== "league",
-              opponentId: opponent?.identityId || null,
-              opponentName: opponent?.name,
-              opponentTeam: opponent?.teamName,
-              result: match.winnerId
-                ? match.winnerId === roomUserId
-                  ? "win"
-                  : "loss"
-                : "tie",
-            },
-          ];
-        });
-        return {
-          ...row,
-          squad,
-          finalFinish: finalPlacement(season, roomUserId),
-          results,
-          topScorer:
-            [...squad]
-              .sort((a, b) => b.runs - a.runs)
-              .find((player) => player.runs > 0) || null,
-          topWicketTaker:
-            [...squad]
-              .sort((a, b) => b.wickets - a.wickets)
-              .find((player) => player.wickets > 0) || null,
-        };
-      });
+      .map(({ data, ...row }) => ({ ...row, ...JSON.parse(data) }));
   }
   function coPlayers(userId) {
     return open()
@@ -482,84 +593,30 @@ function createSeasonStore(file) {
       .map((row) => JSON.parse(row.data));
   }
   function playerMatchLog(playerId, viewerId = null) {
-    const seasons = open()
+    return open()
       .prepare(
-        `SELECT s.id, s.data FROM season_players p JOIN seasons s ON s.id=p.season_id
+        `SELECT l.data FROM season_players p JOIN seasons s ON s.id=p.season_id
+        JOIN player_logs l ON l.season_id=p.season_id AND l.player_id=p.player_id
         WHERE p.player_id=? AND (s.hidden=0 OR s.owner_id=?) ORDER BY s.id DESC`,
       )
-      .all(playerId, viewerId);
-    return seasons.flatMap(({ id, data }) => {
-      const season = JSON.parse(data);
-      const team = season.teams.find((entry) =>
-        entry.squad?.some((player) => player.id === playerId),
-      );
-      if (!team) return [];
-      const teams = new Map(season.teams.map((entry) => [entry.id, entry]));
-      return season.matches.flatMap((match) => {
-        if (match.homeId !== team.id && match.awayId !== team.id) return [];
-        const batting = [],
-          bowling = [];
-        for (const innings of match.innings || []) {
-          const batter = innings.batters?.find(
-            (entry) => entry.player?.id === playerId,
-          );
-          if (batter && (batter.balls || batter.runs || batter.out))
-            batting.push({
-              runs: batter.runs,
-              balls: batter.balls,
-              fours: batter.fours,
-              sixes: batter.sixes,
-              out: batter.out,
-              dismissal: batter.dismissal,
-            });
-          const bowler = innings.bowlers?.find(
-            (entry) => entry.player?.id === playerId,
-          );
-          if (bowler && (bowler.legalBalls || bowler.runs || bowler.wickets))
-            bowling.push({
-              wickets: bowler.wickets,
-              runs: bowler.runs,
-              balls: bowler.legalBalls,
-              maidens: bowler.maidens,
-            });
-        }
-        if (
-          !batting.length &&
-          !bowling.length &&
-          !(
-            match.teamPlans?.find((plan) => plan.userId === team.id)?.lineup ||
-            team.lineup
-          )?.includes(playerId)
-        )
-          return [];
-        const opponent = teams.get(
-          match.homeId === team.id ? match.awayId : match.homeId,
-        );
-        return [
-          {
-            seasonId: id,
-            matchId: match.id,
-            stage: match.round || "League",
-            team: team.teamName,
-            opponent: opponent?.teamName,
-            batting,
-            bowling,
-          },
-        ];
-      });
-    });
+      .all(playerId, viewerId)
+      .flatMap(({ data }) => JSON.parse(data));
   }
   function playerLeaders(limit = 1000, viewerId = null) {
     const database = open();
+    // Check external writes before deciding which visibility scope to reuse.
+    const version = database.prepare("PRAGMA data_version").get().data_version;
+    if (version !== leadersVersion) {
+      leadersVersion = version;
+      leadersCache.clear();
+    }
     const privateOwner = database
       .prepare(
         "SELECT owner_id FROM seasons WHERE hidden=1 AND owner_id=? LIMIT 1",
       )
       .get(viewerId)?.owner_id;
-    // The version changes when an import or another connection commits.
-    const version = database.prepare("PRAGMA data_version").get().data_version;
-    if (!privateOwner && leadersCache?.version === version)
-      return leadersCache.rows.slice(0, limit);
+    const cached = leadersCache.get(privateOwner);
+    if (cached) return cached.slice(0, limit);
     const rows = database
       .prepare(
         `SELECT player_id AS id, MAX(name) AS name,
@@ -577,7 +634,9 @@ function createSeasonStore(file) {
       GROUP BY player_id ORDER BY runs DESC, wickets DESC, player_id`,
       )
       .all(privateOwner ?? null);
-    if (!privateOwner) leadersCache = { version, rows };
+    if (leadersCache.size >= 8)
+      leadersCache.delete(leadersCache.keys().next().value);
+    leadersCache.set(privateOwner, rows);
     return rows.slice(0, limit);
   }
   function ownerOf(id) {
@@ -608,14 +667,29 @@ function createSeasonStore(file) {
         .prepare("DELETE FROM season_players WHERE season_id=?")
         .run(seasonId);
       indexSeason(database, seasonId, season);
+      indexProfiles(database, seasonId, season);
       database.exec("COMMIT");
-      leadersCache = undefined;
+      leadersCache.clear();
     } catch (error) {
       database.exec("ROLLBACK");
       throw error;
     }
   }
   return {
+    // Complete schema setup before the read worker opens a second connection.
+    initialize() {
+      open();
+    },
+    // data_version sees other connections, total_changes sees our own writes.
+    revision() {
+      const db = open();
+      const row = db
+        .prepare(
+          "SELECT data_version AS external, total_changes() AS local FROM pragma_data_version",
+        )
+        .get();
+      return row.external + ":" + row.local;
+    },
     save,
     get,
     getForViewer,
@@ -636,7 +710,7 @@ function createSeasonStore(file) {
       if (db) {
         db.close();
         db = null;
-        leadersCache = undefined;
+        leadersCache.clear();
       }
     },
   };

@@ -1,3 +1,5 @@
+import { usePageScroll, usePageState } from "../lib/pageState";
+import { pageRequest, preparedPage } from "../lib/pageRequest";
 import { useEffect, useState } from "react";
 import { CareerBoards } from "./Leaderboards";
 import {
@@ -94,7 +96,7 @@ function LeaderList({ leaders }) {
 
 export function HubHome() {
   const state = useData("/api/hub");
-  const [tab, setTab] = useState("Seasons");
+  const [tab, setTab] = usePageState("tab", "Seasons");
   if (!state.data) return <Status state={state} />;
   const { id, seasons, people, leaders } = state.data;
   const playerLink = (
@@ -186,11 +188,16 @@ export function HubHome() {
 export function HubSeasons() {
   const [before, setBefore] = useState(null);
   const [retry, setRetry] = useState(0);
-  const [items, setItems] = useState([]);
-  const [state, setState] = useState({ loading: true });
+  const [items, setItems] = useState(
+    () => preparedPage("/api/seasons")?.seasons || [],
+  );
+  const [state, setState] = useState(() => ({
+    loading: !preparedPage("/api/seasons"),
+    more: items.length === 24,
+  }));
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/seasons" + (before ? "?before=" + before : ""), {
+    pageRequest("/api/seasons" + (before ? "?before=" + before : ""), {
       signal: controller.signal,
     })
       .then(async (response) => {
@@ -212,6 +219,7 @@ export function HubSeasons() {
       });
     return () => controller.abort();
   }, [before, retry]);
+  usePageScroll(Boolean(items.length));
   if (!items.length && (state.loading || state.error))
     return <Status state={state} section="seasons" />;
   return (

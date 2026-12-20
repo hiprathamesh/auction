@@ -4,7 +4,11 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { io } = require("socket.io-client");
-const { applyRoomPatch, unpackRoom } = require("../../shared/room-wire.mjs");
+const {
+  applyRoomPatch,
+  unpackPatch,
+  unpackRoom,
+} = require("../../shared/room-wire.mjs");
 
 const SERVER_START_TIMEOUT_MS = 15_000;
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -119,7 +123,8 @@ async function startServer(t, extraEnv = {}) {
         socket.testRoom = unpackRoom(room);
         socket.testRoomEvents.emit("state", socket.testRoom);
       });
-      const applyPatch = (patch) => {
+      const applyPatch = (packet) => {
+        const patch = unpackPatch(packet);
         if (socket.testRoom?.version >= patch.version) return;
         if (
           !socket.testRoom ||

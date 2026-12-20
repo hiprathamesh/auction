@@ -7,12 +7,20 @@ import {
   useRef,
   useState,
 } from "react";
-import { createRoot } from "react-dom/client";
-import { hasBrowserSessions, socket, waitForConnection } from "./socket";
+import { createRoot, hydrateRoot } from "react-dom/client";
+import {
+  hasBrowserSessions,
+  socket,
+  waitForConnection,
+  connectedPool,
+} from "./socket";
 import { money, getTeam } from "./lib/format";
+import { clearViews, pageRequest } from "./lib/pageRequest";
+import { sampleClock } from "./lib/auctionClock";
 import { useAuctionBid } from "./lib/useAuctionBid";
 import {
   applyRoomPatch,
+  unpackPatch,
   unpackBall,
   unpackRoom,
 } from "../shared/room-wire.mjs";
@@ -40,6 +48,16 @@ const loadAuction = () => import("./screens/AuctionScreen");
 const loadResults = () => import("./screens/ResultsScreen");
 const loadLineup = () => import("./screens/LineupScreen");
 const loadSimulation = () => import("./screens/SimulationScreen");
+const phaseScreens = {
+  auction: loadAuction,
+  auctionResults: loadResults,
+  lineup: loadLineup,
+  league: loadSimulation,
+  playoffs: loadSimulation,
+  final: loadSimulation,
+  leagueComplete: loadSimulation,
+  finalReady: loadSimulation,
+};
 const phasePreloads = {
   lobby: loadAuction,
   auction: loadResults,
@@ -210,49 +228,73 @@ const bidAmount = (lot, multiplier = 1) => {
 };
 const nextBid = (lot) => bidAmount(lot, 1);
 
-function App() {
+export function App() {
+  const params = useMemo(
+    () => new URLSearchParams(globalThis.location?.search),
+    [],
+  );
   const [room, setRoom] = useState(null);
   const [meId, setMeId] = useState(null);
   const [roomCode, setRoomCode] = useState(initialRoomCode);
   const desiredRoom = useRef(roomCode);
-  const restoreFromHome = useRef(
-    !roomCode && !new URLSearchParams(window.location.search).has("identity"),
-  );
+  const restoreFromHome = useRef(!roomCode && !params.has("identity"));
   const attachedSeat = useRef(null);
   const restoreSeat = useRef(() => {});
   const cancelRestore = useRef(() => {});
   const resumeRequested = useRef(false);
   const seatAction = useRef(null);
   const replacedRoom = useRef(null);
-  const [displayName, setDisplayName] = useState("");
-  const [identity, setIdentity] = useState(null);
+  const [displayName, setDisplayName] = useState(
+    () => globalThis.document?.getElementById("display-name")?.value || "",
+  );
+  useEffect(() => {
+    const root = document.getElementById("root");
+    root.removeAttribute("onclick");
+    root.teamChoice?.click();
+    root.tabChoice?.click();
+    delete root.teamChoice;
+    delete root.tabChoice;
+    document.documentElement.classList.remove("direct-link");
+  }, []);
+  const [identity, updateIdentity] = useState(null);
+  const [initialRooms, setInitialRooms] = useState(null);
+  const authRevision = useRef(0);
+  const setIdentity = useCallback((id, rooms) => {
+    if (authRevision.current) clearViews();
+    authRevision.current++;
+    updateIdentity(id);
+    setInitialRooms(Array.isArray(rooms) ? { identity: id, rooms } : null);
+  }, []);
   const [identifiedSeat, setIdentifiedSeat] = useState(false);
   const [teamId, setTeamId] = useState("MI");
   const [playerPool, setPlayerPool] = useState(null);
   const [hostRecoveryToken, setHostRecoveryToken] = useState("");
   const [recoveryInput, setRecoveryInput] = useState("");
   const [view, setView] = useState(
-    new URLSearchParams(window.location.search).get("identity")
-      ? "identity"
-      : roomCode
-        ? "join"
-        : "create",
+    params.get("identity") ? "identity" : roomCode ? "join" : "create",
   );
   const [seatOffer, setSeatOffer] = useState(null);
   const [joinStatus, setJoinStatus] = useState(null);
   const [seatStatus, setSeatStatus] = useState(() =>
     roomCode &&
     (readRoomSession(roomCode) || getPendingJoin(roomCode)) &&
-    !new URLSearchParams(window.location.search).has("identity") &&
+    !params.has("identity") &&
     !wasSeatReplaced(roomCode)
       ? "checking"
       : null,
   );
   useEffect(() => {
-    fetch("/api/identity", { credentials: "same-origin" })
+    const controller = new AbortController();
+    const revision = authRevision.current;
+    pageRequest("/api/identity", { signal: controller.signal })
       .then((response) => response.json())
       .then((data) => {
-        setIdentity(data.id || null);
+        if (authRevision.current !== revision || controller.signal.aborted)
+          return;
+        setIdentity(
+          data.id || null,
+          attachedSeat.current ? undefined : data.rooms,
+        );
         if (!restoreFromHome.current || desiredRoom.current || !data.room)
           return;
         restoreFromHome.current = false;
@@ -263,6 +305,7 @@ function App() {
         else resumeRequested.current = true;
       })
       .catch(() => {});
+    return () => controller.abort();
   }, []);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -297,7 +340,7 @@ function App() {
   const [celebrations, setCelebrations] = useState([]);
   const nextCelebrationId = useRef(0);
   const [matchBanner, setMatchBanner] = useState(null);
-  const [appOnline, setAppOnline] = useState(false);
+  const [appOnline, setAppOnline] = useState(null);
   const [shareCopied, setShareCopied] = useState(false);
   const roomVersion = useRef(null);
   const roomPhase = useRef(null);
@@ -319,7 +362,8 @@ function App() {
     room?.users?.length && room.users.every((u) => u.ready),
   );
   const allXIsReady = Boolean(
-    room?.users?.length &&
+    room?.phase === "lineup" &&
+    room.users?.length &&
     room.users.every(
       (u) =>
         u.xiReady &&
@@ -331,7 +375,9 @@ function App() {
     ),
   );
   const allSquadsHaveXI = Boolean(
-    room?.users?.length && room.users.every((u) => canBuildLegalXI(u.squad)),
+    room?.phase === "auctionResults" &&
+    room.users?.length &&
+    room.users.every((u) => canBuildLegalXI(u.squad)),
   );
   const currentMatch = room?.currentMatch;
   const canEditBetweenStages = Boolean(
@@ -345,7 +391,12 @@ function App() {
   const currentLot = room?.currentLot;
 
   const flashFx = useCallback((kind) => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (
+      document.hidden ||
+      document.getElementById("root").hidden ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    )
+      return;
     const id = ++nextCelebrationId.current;
     setCelebrations((active) => [...active, { id, kind }]);
   }, []);
@@ -361,6 +412,7 @@ function App() {
     let lastRoomActivity = 0;
     let joinedConnection = false;
     let latestBall = null;
+    let innings = null;
     syncRoom.current = (requireFreshState = false) => {
       if (!joinedConnection || !socket.connected || !attachedSeat.current)
         return;
@@ -374,6 +426,7 @@ function App() {
         .emitWithAck("room:sync", {
           version: roomVersion.current,
           ball: latestBall,
+          clock: true,
         })
         .then((result) => {
           if (socket.id !== socketId || attachedSeat.current !== seat) return;
@@ -383,6 +436,7 @@ function App() {
             roomVersion.current < result.version
           )
             throw new Error("Room state could not be synchronized.");
+          sampleClock(started, result.serverTime);
           lastRoomActivity = performance.now();
           setAppOnline(true);
         })
@@ -406,8 +460,7 @@ function App() {
     };
     const checkIdleRoom = window.setInterval(() => {
       const phase = roomPhase.current;
-      const needsFrequentChecks =
-        !phase || phase === "lobby" || phase === "auction";
+      const needsFrequentChecks = !phase || phase === "auction";
       if (
         attachedSeat.current &&
         performance.now() - lastRoomActivity >=
@@ -466,6 +519,10 @@ function App() {
           code,
           userId: saved.userId,
           reconnectToken: saved.reconnectToken,
+          resume:
+            saved === attachedSeat.current && saved.streamId
+              ? { streamId: saved.streamId, version: roomVersion.current }
+              : undefined,
         });
         if (request !== currentRequest || result?.ok) return;
         if (result?.code === "ROOM_SEAT_INVALID")
@@ -516,8 +573,7 @@ function App() {
         (resumeRequested.current ||
           (replacedRoom.current !== code &&
             !wasSeatReplaced(code) &&
-            (ready ||
-              !new URLSearchParams(window.location.search).has("identity"))))
+            (ready || !params.has("identity"))))
       ) {
         const explicit = resumeRequested.current;
         resumeRequested.current = false;
@@ -547,6 +603,8 @@ function App() {
     };
     const onJoined = ({
       roomCode: code,
+      streamId,
+      resumeVersion,
       userId,
       isHost: host,
       identified,
@@ -557,13 +615,23 @@ function App() {
       request++;
       seatAction.current = null;
       setJoinStatus(null);
-      roomVersion.current = null;
-      roomPhase.current = null;
+      if (
+        !streamId ||
+        attachedSeat.current?.streamId !== streamId ||
+        attachedSeat.current?.userId !== userId ||
+        roomVersion.current !== resumeVersion
+      ) {
+        roomVersion.current = null;
+        roomPhase.current = null;
+      }
       joinedConnection = true;
       lastRoomActivity = performance.now();
       desiredRoom.current = code;
       replacedRoom.current = null;
-      const saved = readRoomSession(code);
+      const saved =
+        attachedSeat.current?.code === code
+          ? attachedSeat.current
+          : readRoomSession(code);
       const existing = saved?.userId === userId ? saved : null;
       const session = {
         userId,
@@ -573,7 +641,11 @@ function App() {
           ? recoveryToken || existing?.hostRecoveryToken
           : undefined,
       };
-      attachedSeat.current = { code, ...session };
+      // The lookup offers describe seats before the takeover. Never reuse
+      // them when the landing screen remounts after a kick or replacement.
+      setInitialRooms(null);
+      restoreFromHome.current = false;
+      attachedSeat.current = { code, streamId, ...session };
       setRoomCode(code);
       setMeId(userId);
       setIdentifiedSeat(identified);
@@ -589,26 +661,37 @@ function App() {
       setHostRecoveryToken(session.hostRecoveryToken || "");
       setSeatOffer(null);
       setSeatStatus(null);
-      setAppOnline(false);
+      // The connection is established. Wait for the snapshot before enabling bids.
+      setAppOnline(null);
       setView("room");
       setError("");
-      setNotice(host ? "Host session connected." : "You joined the room.");
+      setNotice(
+        resumeVersion != null
+          ? ""
+          : host
+            ? "Host session connected."
+            : "You joined the room.",
+      );
     };
     const onUpdate = (next) => {
       if (next.code !== attachedSeat.current?.code) return;
+      const initial = roomVersion.current === null;
       roomVersion.current = next.version;
       roomPhase.current = next.phase;
       lastRoomActivity = performance.now();
       setAppOnline(true);
       setRoom(unpackRoom(next));
       const score = next.currentMatch?.live && next.currentMatch.liveScore;
+      innings = score;
       setCurrentBall(score ? { ...score, score: score.runs } : null);
       setBallTrail(next.currentMatch?.recentBalls || []);
       latestBall = next.currentMatch?.recentBalls?.at(-1)?.key ?? null;
+      if (initial) syncRoom.current();
       if (next.phase === "complete")
         setMatchBanner({ championId: next.championId });
     };
-    const onPatch = (patch) => {
+    const onPatch = (packet) => {
+      const patch = unpackPatch(packet);
       if (!attachedSeat.current) return;
       if (
         patch &&
@@ -629,6 +712,7 @@ function App() {
       );
       const match = patch.changes?.currentMatch;
       if (match?.live && match.liveScore) {
+        innings = match.liveScore;
         setCurrentBall({ ...match.liveScore, score: match.liveScore.runs });
         setBallTrail(match.recentBalls || []);
         latestBall = match.recentBalls?.at(-1)?.key ?? null;
@@ -690,6 +774,7 @@ function App() {
       );
     };
     const onMatchStart = ({ match }) => {
+      innings = null;
       latestBall = null;
       setCurrentBall(null);
       setBallTrail([]);
@@ -698,7 +783,7 @@ function App() {
     };
     const onInningsStart = (payload) => {
       latestBall = null;
-      setCurrentBall({
+      innings = {
         inningsIndex: payload.inningsIndex,
         score: 0,
         wickets: 0,
@@ -710,12 +795,19 @@ function App() {
         superOver: Boolean(payload.superOver),
         superOverRound: payload.superOverRound,
         maxBalls: payload.maxBalls,
-      });
+      };
+      setCurrentBall(innings);
       setBallTrail([]);
       setMatchBanner(null);
     };
     const onBall = (packet) => {
-      const ball = unpackBall(packet);
+      lastRoomActivity = performance.now();
+      const ball = unpackBall(packet, innings);
+      if (!ball) {
+        latestBall = null;
+        syncRoom.current(true);
+        return;
+      }
       latestBall = ball.key;
       const overEnd = ball.legal && ball.balls % 6 === 0;
       setCurrentBall((previous) => ({
@@ -765,6 +857,7 @@ function App() {
     socket.on("connect", onConnected);
     socket.on("disconnect", onDisconnected);
     const onConnectError = () => {
+      setAppOnline(false);
       const code = desiredRoom.current;
       if (
         code &&
@@ -784,6 +877,7 @@ function App() {
     socket.on("room:joined", onJoined);
     const onKicked = ({ message } = {}) => {
       request++;
+      setInitialRooms(null);
       const seat = attachedSeat.current;
       if (seat) forgetRoomSession(seat.code, seat.userId);
       attachedSeat.current = null;
@@ -871,14 +965,10 @@ function App() {
   }, [flashFx]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/players/count", { signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : null))
-      .then((result) => {
-        if (Number.isInteger(result?.count)) setPlayerPool(result);
-      })
-      .catch(() => {});
-    return () => controller.abort();
+    const receivePool = () => setPlayerPool(connectedPool());
+    receivePool();
+    socket.on("app:connected", receivePool);
+    return () => socket.off("app:connected", receivePool);
   }, []);
 
   useEffect(() => {
@@ -905,8 +995,11 @@ function App() {
 
   useEffect(() => {
     const preload = phasePreloads[room?.phase];
-    if (!preload) return;
-    const timer = window.setTimeout(() => preload().catch(() => {}), 500);
+    if (!preload || navigator.connection?.saveData) return;
+    const timer = window.setTimeout(
+      () => preload().catch(() => {}),
+      room.phase === "lobby" ? 100 : 500,
+    );
     return () => window.clearTimeout(timer);
   }, [room?.phase]);
 
@@ -936,9 +1029,17 @@ function App() {
     }
   };
   const retrySeat = () => requestSeat(roomCode.trim().toUpperCase());
-  const openActiveRoom = (code) => {
+  const openActiveRoom = ({ code, phase, recoveryId, name, teamName }) => {
+    restoreFromHome.current = false;
+    if (!navigator.connection?.saveData)
+      phaseScreens[phase]?.().catch(() => {});
     cancelRestore.current();
     setRoomCode(code);
+    if (recoveryId && !getPendingJoin(code) && !readRoomSession(code)) {
+      setSeatOffer({ code, recoveryId, name, teamName });
+      setView("join");
+      return;
+    }
     requestSeat(code);
   };
   const joinRoom = async () => {
@@ -1016,6 +1117,7 @@ function App() {
     try {
       await waitForConnection();
       if (seatAction.current !== action) return;
+      desiredRoom.current = code;
       const result = await socket
         .timeout(5000)
         .emitWithAck("room:recoverSeat", { code, recoveryId });
@@ -1348,10 +1450,10 @@ function App() {
     );
   };
 
-  const openStats = (tab) => {
+  const openStats = useCallback((tab) => {
     setModalTab(tab);
     setModal("stats");
-  };
+  }, []);
   const phaseLabel =
     {
       lobby: "LOBBY",
@@ -1373,7 +1475,7 @@ function App() {
       <header className="topbar">
         <ArenaBrand
           onClick={() => {
-            if (room) return;
+            if (room || attachedSeat.current) return;
             cancelRestore.current();
             setView("create");
           }}
@@ -1410,7 +1512,7 @@ function App() {
           )}
           <span className={`connection ${appOnline ? "online" : ""}`}>
             <i />
-            {appOnline ? "Online" : "Offline"}
+            {appOnline === null ? "" : appOnline ? "Online" : "Offline"}
           </span>
         </div>
       </header>
@@ -1437,7 +1539,7 @@ function App() {
         </div>
       )}
 
-      {!room && (
+      {!room && (view !== "room" || seatStatus) && (
         <LandingScreen
           {...{
             playerCount: playerPool?.count,
@@ -1464,6 +1566,7 @@ function App() {
             recoverHost,
             identity,
             setIdentity,
+            initialRooms,
             clearError: () => setError(""),
             onSignedOut: () => cancelRestore.current(),
             seatStatus,
@@ -1501,172 +1604,180 @@ function App() {
         />
       )}
 
-      <Suspense
-        fallback={
-          <p className="wrap page-content" role="status">
-            Loading the auction room…
-          </p>
-        }
-      >
-        {room && room.phase === "auction" && (
-          <AuctionScreen
-            {...{
-              room,
-              me,
-              money,
-              myOverseas,
-              myKeepers,
-              myLegendCount,
-              legendLimitLabel,
-              sortPlayer,
-              roleShort,
-              preferredPositions,
-              formatPreferredPositions,
-              ownSquadOvrs,
-              currentLot,
-              isMyBid,
-              canBidAt,
-              placeBid,
-              bidFeedback,
-              isMyOut,
-              legendLimitReached,
-              nextBid,
-              bidPriceFor,
-              configuredMultipliers,
-              canMarkOut,
-              autoSkip,
-              isMyRtmArmed,
-              emitAction,
-              rtmIsOnForMe,
-              isMyRtmHolder,
-              appOnline,
-              canArmRtm,
-              myRtmRemaining,
-              rtmHolder,
-              notice,
-              expandedBidderId,
-              meId,
-              setExpandedBidderId,
-              isHost,
-              kickUser,
-              hostAction,
-            }}
-          />
-        )}
-
-        {room && room.phase === "auctionResults" && (
-          <ResultsScreen
-            {...{
-              room,
-              isHost,
-              hostAction,
-              allSquadsHaveXI,
-              me,
-              meId,
-              tradeTarget,
-              getTeam,
-              emitAction,
-              setTradeTarget,
-              setTradeTheirPlayer,
-              tradeOwnPlayer,
-              setTradeOwnPlayer,
-              roleShort,
-              tradeTheirPlayer,
-              DEFAULT_AUCTION_LEGEND_LIMIT,
-              kickUser,
-            }}
-          />
-        )}
-
-        {room && showTeamPlan && (
-          <LineupScreen
-            {...{
-              auctionLegendLimit,
-              lineupSelection,
-              bowlerSelection,
-              bowlingPlan,
-              setBowlingPlan,
-              superOverPlan,
-              setSuperOverPlan,
-              hasBowlingUnit,
-              maxBowlingOptions,
-              editingPlan,
-              closeTeamPlan: () => setEditingPlan(false),
-              suggestPlan: () => {
-                const plan = me.suggestedPlan;
-                if (!plan) return;
-                setLineupSelection(plan.lineup);
-                setBowlerSelection(plan.bowlerIds);
-                setBowlingPlan(plan.bowlingPlan);
-                setSuperOverPlan(plan.superOverPlan);
-              },
-              me,
-              MAX_XI_LEGENDS,
-              activeFilter,
-              setActiveFilter,
-              sortPlayer,
-              room,
-              toggleLineupPlayer,
-              roleShort,
-              money,
-              preferredPositions,
-              formatPreferredPositions,
-              moveBattingOrder,
-              toggleBowler,
-              TACTIC_OPTIONS,
-              tacticsSelection,
-              setTactic,
-              emitAction,
-              saveLineup,
-              isHost,
-              meId,
-              kickUser,
-              allXIsReady,
-              hostAction,
-            }}
-          />
-        )}
-
-        {room &&
-          !showTeamPlan &&
-          [
-            "league",
-            "leagueComplete",
-            "playoffs",
-            "finalReady",
-            "final",
-            "complete",
-          ].includes(room.phase) && (
-            <SimulationScreen
+      {room && (
+        <Suspense
+          fallback={
+            <div
+              className="wrap page-content"
+              role="status"
+              aria-label="Opening room"
+            >
+              <div className="loading-ring" />
+            </div>
+          }
+        >
+          {room && room.phase === "auction" && (
+            <AuctionScreen
               {...{
                 room,
-                openStats,
-                isHost,
-                hostAction,
-                currentMatch,
+                me,
+                money,
+                myOverseas,
+                myKeepers,
+                myLegendCount,
+                legendLimitLabel,
+                sortPlayer,
+                roleShort,
+                preferredPositions,
+                formatPreferredPositions,
+                ownSquadOvrs,
+                currentLot,
+                isMyBid,
+                canBidAt,
+                placeBid,
+                bidFeedback,
+                isMyOut,
+                legendLimitReached,
+                nextBid,
+                bidPriceFor,
+                configuredMultipliers,
+                canMarkOut,
+                autoSkip,
+                isMyRtmArmed,
+                emitAction,
+                rtmIsOnForMe,
+                isMyRtmHolder,
+                appOnline,
+                canArmRtm,
+                myRtmRemaining,
+                rtmHolder,
+                notice,
+                expandedBidderId,
                 meId,
-                chooseToss,
-                currentBall,
-                ballTrail,
-                matchBanner,
-                openTeamPlan: canEditBetweenStages
-                  ? () => setEditingPlan(true)
-                  : null,
-                getTeam,
+                setExpandedBidderId,
+                isHost,
+                kickUser,
+                hostAction,
               }}
             />
           )}
-      </Suspense>
-      <Suspense fallback={null}>
-        {modal === "stats" && room && (
-          <StatsModal
-            room={room}
-            tab={modalTab}
-            setTab={setModalTab}
-            onClose={() => setModal(null)}
-          />
-        )}
-      </Suspense>
+
+          {room && room.phase === "auctionResults" && (
+            <ResultsScreen
+              {...{
+                room,
+                isHost,
+                hostAction,
+                allSquadsHaveXI,
+                me,
+                meId,
+                tradeTarget,
+                getTeam,
+                emitAction,
+                setTradeTarget,
+                setTradeTheirPlayer,
+                tradeOwnPlayer,
+                setTradeOwnPlayer,
+                roleShort,
+                tradeTheirPlayer,
+                DEFAULT_AUCTION_LEGEND_LIMIT,
+                kickUser,
+              }}
+            />
+          )}
+
+          {room && showTeamPlan && (
+            <LineupScreen
+              {...{
+                auctionLegendLimit,
+                lineupSelection,
+                bowlerSelection,
+                bowlingPlan,
+                setBowlingPlan,
+                superOverPlan,
+                setSuperOverPlan,
+                hasBowlingUnit,
+                maxBowlingOptions,
+                editingPlan,
+                closeTeamPlan: () => setEditingPlan(false),
+                suggestPlan: () => {
+                  const plan = me.suggestedPlan;
+                  if (!plan) return;
+                  setLineupSelection(plan.lineup);
+                  setBowlerSelection(plan.bowlerIds);
+                  setBowlingPlan(plan.bowlingPlan);
+                  setSuperOverPlan(plan.superOverPlan);
+                },
+                me,
+                MAX_XI_LEGENDS,
+                activeFilter,
+                setActiveFilter,
+                sortPlayer,
+                room,
+                toggleLineupPlayer,
+                roleShort,
+                money,
+                preferredPositions,
+                formatPreferredPositions,
+                moveBattingOrder,
+                toggleBowler,
+                TACTIC_OPTIONS,
+                tacticsSelection,
+                setTactic,
+                emitAction,
+                saveLineup,
+                isHost,
+                meId,
+                kickUser,
+                allXIsReady,
+                hostAction,
+              }}
+            />
+          )}
+
+          {room &&
+            !showTeamPlan &&
+            [
+              "league",
+              "leagueComplete",
+              "playoffs",
+              "finalReady",
+              "final",
+              "complete",
+            ].includes(room.phase) && (
+              <SimulationScreen
+                {...{
+                  room,
+                  openStats,
+                  isHost,
+                  hostAction,
+                  currentMatch,
+                  meId,
+                  chooseToss,
+                  currentBall,
+                  ballTrail,
+                  matchBanner,
+                  openTeamPlan: canEditBetweenStages
+                    ? () => setEditingPlan(true)
+                    : null,
+                  getTeam,
+                }}
+              />
+            )}
+        </Suspense>
+      )}
+      {room && (
+        <Suspense fallback={null}>
+          {modal === "stats" && room && (
+            <StatsModal
+              room={room}
+              tab={modalTab}
+              setTab={setModalTab}
+              onClose={() => setModal(null)}
+            />
+          )}
+        </Suspense>
+      )}
       {error && room && (
         <div className="toast error-toast" role="alert">
           <span>!</span>
@@ -1705,4 +1816,15 @@ function App() {
   );
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+if (!import.meta.env.SSR) {
+  const root = document.getElementById("root");
+  if (
+    root.querySelector(".landing") &&
+    !initialRoomCode() &&
+    !new URLSearchParams(location.search).has("identity")
+  ) {
+    hydrateRoot(root, <App />);
+  } else {
+    createRoot(root).render(<App />);
+  }
+}

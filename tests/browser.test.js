@@ -104,7 +104,9 @@ test(
     const bidAttempts = [];
     let droppedBidAck = false;
     let friendUpgraded = false;
+    let friendTransports = 0;
     await friend.routeWebSocket("**/socket.io/**", (client) => {
+      friendTransports++;
       const backendSocket = client.connectToServer();
       const acknowledgements = new Set();
       client.onMessage((message) => {
@@ -231,13 +233,22 @@ test(
     await expect(host.locator(".timer-orb strong")).toHaveText(/^[1-6]$/, {
       timeout: 7000,
     });
+    const outButtonTop = () =>
+      friend
+        .locator(".out-button")
+        .evaluate(
+          (button) =>
+            button.offsetTop - button.closest(".player-auction-card").offsetTop,
+        );
+    const initialTop = await outButtonTop();
     await expect.poll(() => hostUpgraded).toBe(true);
     await host
       .locator(".bid-multiplier-button")
       .filter({ hasText: "×10" })
       .click();
     await expect(friend.locator(".timer-orb strong")).toHaveText(/^(9|10)$/);
-    await expect(host.locator(".bid-feedback")).toContainText("accepted for");
+    await expect.poll(() => queriedReceipt).toBe(true);
+    await expect(host.locator(".bid-feedback")).toHaveCount(0);
     assert.equal(interruptedBid, true);
     assert.equal(queriedReceipt, true);
     await expect(host.locator(".bid-button")).toContainText("HIGHEST BIDDER");
@@ -262,7 +273,9 @@ test(
       expect(host.locator(".timer-orb strong")).toHaveText(/^(9|10)$/),
       expect(friend.locator(".timer-orb strong")).toHaveText(/^(9|10)$/),
     ]);
-    await expect(friend.locator(".bid-feedback")).toContainText("accepted for");
+    await expect.poll(() => bidAttempts.length).toBe(2);
+    await expect(friend.locator(".bid-feedback")).toHaveCount(0);
+    assert.equal(await outButtonTop(), initialTop);
     assert.equal(droppedBidAck, true);
     assert.equal(bidAttempts.length, 2);
     assert.equal(bidAttempts[1], bidAttempts[0]);
@@ -304,7 +317,25 @@ test(
       true,
       "mobile header controls should not overlap or be clipped",
     );
+    const transportCount = friendTransports;
+    const loadTime = await friend.evaluate(() => performance.timeOrigin);
+    await friend.getByRole("link", { name: "Your Hub" }).click();
+    await expect(
+      friend.getByRole("heading", { name: /Welcome back/i }),
+    ).toBeVisible();
     await host.getByRole("button", { name: /pause/i }).click();
+    // Pause must reach the mounted game even while the Hub is visible.
+    await expect(friend.locator(".timer-orb")).toHaveClass(/paused/);
+    await friend.goBack();
+    await expect(friend).toHaveURL(url + "/?room=" + roomCode);
+    await expect(friend.locator(".auction-player-name")).toBeVisible();
+    await expect(friend.locator(".room-reconnect")).toHaveCount(0);
+    await expect(friend.locator(".connection.online")).toBeVisible();
+    await friend.goForward();
+    await friend.getByRole("link", { name: "PLAY", exact: true }).click();
+    await expect(friend.locator(".timer-orb.paused")).toBeVisible();
+    assert.equal(await friend.evaluate(() => performance.timeOrigin), loadTime);
+    assert.equal(friendTransports, transportCount);
     await expect(host.getByRole("button", { name: /resume/i })).toBeVisible();
     const name = await friend.locator(".auction-player-name").textContent();
     const profile = await friend
@@ -369,6 +400,20 @@ test(
         }),
       );
     }, roomCode);
+    const extraLookups = [];
+    returning.on("request", (request) => {
+      if (
+        request.url().endsWith("/api/identity/rooms") ||
+        request.postData()?.includes("room:findSeat")
+      )
+        extraLookups.push(request.url());
+    });
+    returning.on("websocket", (ws) =>
+      ws.on("framesent", (frame) => {
+        if (String(frame.payload).includes("room:findSeat"))
+          extraLookups.push("room:findSeat");
+      }),
+    );
     await returning.goto(`${url}/?identity=1`);
     await returning.getByLabel("YOUR ID").fill("auditfriend");
     await returning.getByLabel("FOUR-DIGIT PIN").fill("8642");
@@ -381,6 +426,7 @@ test(
         name: "Continue with your saved seat?",
       }),
     ).toBeVisible();
+    assert.deepEqual(extraLookups, []);
     await expect(friend.locator(".bid-button")).toContainText("HIGHEST BIDDER");
     await returning
       .getByRole("button", { name: "Continue with my seat" })

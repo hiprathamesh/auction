@@ -9,15 +9,51 @@
       content="A private IPL auction room and live T20 league simulator for your friends."
     />
     <title>Auction Arena — IPL Auction Game</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-      media="print"
-      onload="this.media='all'"
-    />
+    <style>
+      /* Shared by the initial form, live rooms and direct archive links. */
+      @font-face {
+        font-family: "Manrope";
+        font-weight: 400 800;
+        font-style: normal;
+        font-display: swap;
+        src: url("/node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2")
+          format("woff2");
+      }
+      @font-face {
+        font-family: "DM Mono";
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
+        src: url("/node_modules/@fontsource/dm-mono/files/dm-mono-latin-400-normal.woff2")
+          format("woff2");
+      }
+      @font-face {
+        font-family: "DM Mono";
+        font-weight: 500;
+        font-style: normal;
+        font-display: swap;
+        src: url("/node_modules/@fontsource/dm-mono/files/dm-mono-latin-500-normal.woff2")
+          format("woff2");
+      }
+      /* first-paint */
+      html { background: #090e1a; color: #f4f6ff; }
+      .direct-link #root > .app-shell > .landing { display:none }
+      .navigating body::after { content:""; position:fixed; top:0; left:0; height:2px; width:100%; background:#ff9c5b; z-index:9999; transform-origin:left; animation:opening 1.6s ease-out both; }
+      @keyframes opening { from { transform:scaleX(.08) } to { transform:scaleX(.92) } }
+      @media (prefers-reduced-motion:reduce){ .navigating body::after { animation:none } }
+    </style>
+    <link rel="preload" as="font" type="font/woff2" crossorigin href="/node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2" />
+    <link rel="preload" as="image" href="/logos/small/ipl.webp" />
     <script>
+      const params = new URLSearchParams(location.search);
+      if (location.pathname !== "/" || params.has("room") || params.has("identity"))
+        document.documentElement.classList.add("direct-link");
+      else {
+        try {
+          if (sessionStorage.getItem("iplRoomCode") || localStorage.getItem("iplRoomCode"))
+            document.documentElement.classList.add("direct-link");
+        } catch {}
+      }
       let recoveringPage = false;
       const retriedPage = new URL(window.location.href).searchParams.has("_arena_reload");
       function recoverPage() {
@@ -63,7 +99,13 @@
     </script>
   </head>
   <body>
-    <div id="root"><p role="status">Loading Auction Arena…</p></div>
+    <div id="root" onclick="
+      const choice = event.target.closest('.team-tile, .mode-tabs button');
+      if (choice) {
+        if (choice.matches('.team-tile')) this.teamChoice = choice;
+        else this.tabChoice = choice;
+      }
+    "><!--first-screen--></div>
     <section id="load-error" hidden role="alert">
       <p>Auction Arena couldn’t load. Check your connection and try again.</p>
       <button type="button" onclick="window.location.reload()">

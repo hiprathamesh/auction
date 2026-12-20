@@ -3,11 +3,17 @@ const zlib = require("node:zlib");
 const { shuffle, simulateMatch, createSeededRandom } = require("./cricket");
 const rules = require("../shared/rules.json");
 const { suggestMatchPlan, buildCompactAuction } = require("./matchPlan");
-const { packAuctionPlayer, packBall } = require("../shared/room-wire.mjs");
+const {
+  packAuctionPlayer,
+  packBall,
+  packDelivery,
+} = require("../shared/room-wire.mjs");
 const {
   supportsCompactRoom,
   seedCompact,
   compactPatch,
+  emitPatch,
+  compactBidPatch,
   replayRoom,
   roomRecipients,
 } = require("./roomWire");
@@ -233,6 +239,7 @@ function findBestLegalXI(
   dp[0][0][0] = { rating: 0, players: [] };
 
   for (const player of players) {
+    const points = score(player);
     const overseasCost = player?.overseas ? 1 : 0;
     const legendCost = player?.legend ? 1 : 0;
     for (let count = 10; count >= 0; count--) {
@@ -243,7 +250,7 @@ function findBestLegalXI(
           const nextOverseas = overseas + overseasCost;
           const nextLegends = legends + legendCost;
           if (nextOverseas > 4 || nextLegends > MAX_LEGENDS_XI) continue;
-          const nextRating = state.rating + score(player);
+          const nextRating = state.rating + points;
           const existing = dp[count + 1][nextOverseas][nextLegends];
           if (!existing || nextRating > existing.rating) {
             dp[count + 1][nextOverseas][nextLegends] = {
@@ -373,6 +380,29 @@ function privateRetention(room, user) {
   };
 }
 
+// Suggestion search is independent of readiness, tactics, and other managers.
+// Include all inputs used by the solver, even for in-place roster edits.
+const suggestions = new WeakMap();
+function suggestedPlan(squad) {
+  const signature = JSON.stringify(
+    squad.map((p) => [
+      p.id,
+      p.role,
+      p.overseas,
+      p.legend,
+      p.ovr,
+      p.batting,
+      p.bowling,
+      p.preferredBattingPositions,
+      p.skills?.hitting,
+    ]),
+  );
+  const cached = suggestions.get(squad);
+  if (cached?.signature === signature) return cached.plan;
+  const plan = suggestMatchPlan(squad, findBestLegalXI);
+  suggestions.set(squad, { signature, plan });
+  return plan;
+}
 function publicUser(
   user,
   settings,
@@ -416,7 +446,7 @@ function publicUser(
     bowlingPlan: user.bowlingPlan,
     superOverPlan: user.superOverPlan,
     ...(includeBowlingRanks
-      ? { suggestedPlan: suggestMatchPlan(user.squad, findBestLegalXI) }
+      ? { suggestedPlan: suggestedPlan(user.squad) }
       : {}),
     tactics: { ...DEFAULT_TACTICS, ...(user.tactics || {}) },
     teamRatings: calculateTeamRatings(user.squad),
@@ -437,17 +467,32 @@ function visibleArchivedSeasonId(room) {
     : null;
 }
 
-function publicRoom(room, viewerId, compact = false) {
-  const rosterHidden =
-    compact && ["league", "playoffs", "final", "complete"].includes(room.phase);
-  const archivedSeasonId = visibleArchivedSeasonId(room);
-  const lastNotice =
-    !archivedSeasonId && room.lastNotice?.kind === "seasonRecorded"
-      ? null
-      : room.lastNotice;
-  const lot = room.currentLot
+// Only these lot fields can change on a standing bid, including automatic skips.
+function publicBid(room) {
+  return {
+    id: room.currentLot.id,
+    currentBid: room.currentLot.currentBid,
+    currentBidderId: room.currentLot.currentBidderId,
+    currentBidderName:
+      room.users.find((u) => u.id === room.currentLot.currentBidderId)?.name ||
+      null,
+    timerRemainingMs: room.auctionPaused
+      ? room.auctionRemainingMs
+      : Math.max(0, (room.auctionEndsAt || Date.now()) - Date.now()),
+    endsAt: room.auctionEndsAt,
+    outUserIds: [...(room.currentLot.outUserIds || [])],
+    // When activation privacy is enabled, the shared room snapshot never reveals
+    // the holder's live toggle state. The holder receives a private socket event.
+    rtmIsOn: Boolean(
+      room.settings.rtmPublicStatus !== false &&
+      room.currentLot.rtmHolderUserId &&
+      room.currentLot.rtmOptInUserId === room.currentLot.rtmHolderUserId,
+    ),
+  };
+}
+function publicLot(room) {
+  return room.currentLot
     ? {
-        id: room.currentLot.id,
         player: room.settings.showRatings
           ? room.currentLot.player
           : {
@@ -461,27 +506,11 @@ function publicRoom(room, viewerId, compact = false) {
             },
         set: room.currentLot.set,
         basePrice: room.currentLot.basePrice,
-        currentBid: room.currentLot.currentBid,
-        currentBidderId: room.currentLot.currentBidderId,
-        currentBidderName:
-          room.users.find((u) => u.id === room.currentLot.currentBidderId)
-            ?.name || null,
-        timerRemainingMs: room.auctionPaused
-          ? room.auctionRemainingMs
-          : Math.max(0, (room.auctionEndsAt || Date.now()) - Date.now()),
-        endsAt: room.auctionEndsAt,
-        outUserIds: [...(room.currentLot.outUserIds || [])],
+        ...publicBid(room),
         rtmHolderUserId: room.currentLot.rtmHolderUserId || null,
         rtmHolderName:
           room.users.find((u) => u.id === room.currentLot.rtmHolderUserId)
             ?.name || null,
-        // When activation privacy is enabled, the shared room snapshot never reveals
-        // the holder's live toggle state. The holder receives a private socket event.
-        rtmIsOn: Boolean(
-          room.settings.rtmPublicStatus !== false &&
-          room.currentLot.rtmHolderUserId &&
-          room.currentLot.rtmOptInUserId === room.currentLot.rtmHolderUserId,
-        ),
         rtmUsesRemaining: room.users.find(
           (u) => u.id === room.currentLot.rtmHolderUserId,
         )
@@ -494,6 +523,17 @@ function publicRoom(room, viewerId, compact = false) {
         totalLots: room.currentLot.totalLots,
       }
     : null;
+}
+
+function publicRoom(room, viewerId, compact = false) {
+  const rosterHidden =
+    compact && ["league", "playoffs", "final", "complete"].includes(room.phase);
+  const archivedSeasonId = visibleArchivedSeasonId(room);
+  const lastNotice =
+    !archivedSeasonId && room.lastNotice?.kind === "seasonRecorded"
+      ? null
+      : room.lastNotice;
+  const lot = publicLot(room);
   return {
     code: room.code,
     phase: room.phase,
@@ -521,7 +561,7 @@ function publicRoom(room, viewerId, compact = false) {
         ? room.tradeOffers.filter((o) => o.status === "pending")
         : [],
     tradeHistory: room.phase === "auctionResults" ? room.trades.slice(-12) : [],
-    franchises: FRANCHISES,
+    ...(!compact && { franchises: FRANCHISES }),
     currentLot: lot,
     currentSet:
       room.currentLot?.set ||
@@ -617,7 +657,7 @@ function publicRoom(room, viewerId, compact = false) {
           winnerId,
           margin,
         }))
-      : room.matchResults.slice(-10).map(publicMatchResult),
+      : room.matchResults.slice(-10).map((match) => publicMatchResult(match)),
     playoff: room.playoff,
     championId: room.championId,
     archivedSeasonId,
@@ -662,10 +702,10 @@ function publicMatch(match, room, compact) {
     target: match.target || null,
     liveScore: match.liveScore || null,
     recentBalls: match.recentBalls || [],
-    result: match.innings ? publicMatchResult(match) : null,
+    result: match.innings ? publicMatchResult(match, compact) : null,
   };
 }
-function publicMatchResult(match) {
+function publicMatchResult(match, compact = false) {
   if (!match) return null;
   if (!match.innings)
     return {
@@ -691,11 +731,16 @@ function publicMatchResult(match) {
     simulationSeed: match.simulationSeed,
     engineVersion: match.engineVersion,
     ratingVersion: match.ratingVersion,
-    innings: match.innings.map(summarizeInnings),
-    superOver: (match.superOver || []).map(summarizeInnings),
+    innings: match.innings.map(compact ? finalScore : summarizeInnings),
+    superOver: (match.superOver || []).map(
+      compact ? finalScore : summarizeInnings,
+    ),
   };
 }
 
+function finalScore({ battingTeamId, battingTeamName, runs, wickets, overs }) {
+  return { battingTeamId, battingTeamName, runs, wickets, overs };
+}
 function summarizeInnings(inn) {
   return {
     battingTeamId: inn.battingTeamId,
@@ -1531,7 +1576,11 @@ function startLiveMatch(io, room, match) {
   room.simulationPaused = false;
   room.liveTimeouts.forEach(clearTimeout);
   room.liveTimeouts = [];
-  io.to(room.code).emit("simulation:matchStart", {
+  const { compact, legacy } = roomRecipients(io, room.code);
+  compact?.emit("simulation:matchStart", {
+    match: { id: match.id, type: match.type, round: match.round },
+  });
+  legacy?.emit("simulation:matchStart", {
     match: {
       id: match.id,
       type: match.type,
@@ -1713,8 +1762,9 @@ function playNextEvent(io, room) {
       },
     ];
     if (room.liveEventIndex % 20 === 0) room.saveCheckpoint?.(room);
-    const { compact, legacy } = roomRecipients(io, room.code);
-    if (compact) compact.emit("simulation:ball", packBall(event));
+    const { v2, deltas, legacy } = roomRecipients(io, room.code);
+    v2?.emit("simulation:ball", packBall(event));
+    deltas?.emit("simulation:ball", packDelivery(event));
     if (legacy) legacy.emit("simulation:ball", event);
     if (event.wicket) {
       const timer = setTimeout(() => playNextEvent(io, room), 520);
@@ -1811,7 +1861,10 @@ function finishLiveMatch(io, room, delay = 1700) {
     margin: result.margin,
     tied: result.tied,
   };
-  io.to(room.code).emit("simulation:matchEnd", publicMatchResult(match));
+  const { compact, legacy } = roomRecipients(io, room.code);
+  if (compact)
+    compact.emit("simulation:matchEnd", publicMatchResult(match, true));
+  if (legacy) legacy.emit("simulation:matchEnd", publicMatchResult(match));
   room.liveResult = null;
   room.liveEvents = [];
   room.liveEventIndex = 0;
@@ -2021,7 +2074,17 @@ function synchronizeRoom(
   return "snapshot";
 }
 
-function broadcast(io, room, announce = true, syncPrivateState = announce) {
+function broadcastBid(io, room, rtmInvalidated) {
+  broadcast(io, room, true, rtmInvalidated, true);
+}
+
+function broadcast(
+  io,
+  room,
+  announce = true,
+  syncPrivateState = announce,
+  standingBid = false,
+) {
   if (
     room.phase === "complete" &&
     room.settings.recordSeason &&
@@ -2032,7 +2095,7 @@ function broadcast(io, room, announce = true, syncPrivateState = announce) {
   const nextVersion = previousVersion + 1;
   room.publicVersion = nextVersion;
   if (room.saveCheckpoint) {
-    const write = room.saveCheckpoint(room);
+    const write = room.saveCheckpoint(room, standingBid);
     if (room.checkpointWrite !== write) {
       room.checkpointWrite = write;
       Promise.resolve(write).then((saved) => {
@@ -2047,11 +2110,18 @@ function broadcast(io, room, announce = true, syncPrivateState = announce) {
       });
     }
   }
-  const { compact, legacy } = roomRecipients(io, room.code);
+  const recipients = roomRecipients(io, room.code);
+  const { compact, legacy } = recipients;
   if (compact) {
-    const snapshot = publicRoom(room, null, true);
-    const patch = compactPatch(room, snapshot, previousVersion, nextVersion);
-    if (patch) compact.emit("room:patch", patch);
+    let patch =
+      standingBid &&
+      compactBidPatch(room, publicBid(room), previousVersion, nextVersion);
+    let snapshot;
+    if (!patch) {
+      snapshot = publicRoom(room, null, true);
+      patch = compactPatch(room, snapshot, previousVersion, nextVersion);
+    }
+    if (patch) emitPatch(recipients, patch, room);
     else compact.emit("room:update", { ...snapshot, version: nextVersion });
   }
   if (legacy) {
@@ -2092,8 +2162,20 @@ function broadcast(io, room, announce = true, syncPrivateState = announce) {
     announce &&
     room.lastNotice &&
     (room.lastNotice.kind !== "seasonRecorded" || visibleArchivedSeasonId(room))
-  )
-    io.to(room.code).emit("room:notice", room.lastNotice);
+  ) {
+    // The compact client already shows the price and leading bidder.
+    // Retain exceptional notices and the original legacy event stream.
+    if (
+      room.lastNotice.kind === "bid" &&
+      !(
+        standingBid &&
+        syncPrivateState &&
+        room.settings.rtmPublicStatus !== false
+      )
+    )
+      legacy?.emit("room:notice", room.lastNotice);
+    else io.to(room.code).emit("room:notice", room.lastNotice);
+  }
 }
 
 function hostCheck(room, userId) {
@@ -2129,6 +2211,7 @@ module.exports = {
   skipCurrentPlayer,
   settleLot,
   broadcast,
+  broadcastBid,
   sendSnapshot,
   synchronizeRoom,
   hostCheck,

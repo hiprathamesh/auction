@@ -36,7 +36,51 @@ function createCheckpointStore({
     return record;
   }
 
-  function save(room) {
+  // A standing bid changes the live lot, timer, notices and receipts only.
+  // Reuse the serialized rosters and queue for adjacent bids on that lot.
+  // Keep writing the complete, atomic v1 document for restart and rollback.
+  const auctionBase = new WeakMap();
+  function encode(room, data, version, savedAt, standingBid) {
+    if (version !== 1 || room.phase !== "auction" || !room.currentLot) {
+      auctionBase.delete(room);
+      return JSON.stringify({ version, savedAt, room: data });
+    }
+    const {
+      users,
+      auctionQueue,
+      auctionReserve,
+      sold,
+      unsold,
+      lotHistory,
+      ...live
+    } = data;
+    let base = auctionBase.get(room);
+    if (
+      !standingBid ||
+      !base ||
+      base.lot !== room.currentLot ||
+      base.version + 1 !== room.publicVersion
+    ) {
+      const stable = JSON.stringify({
+        users,
+        auctionQueue,
+        auctionReserve,
+        sold,
+        unsold,
+        lotHistory,
+      });
+      base = { lot: room.currentLot, suffix: "," + stable.slice(1) + "}" };
+      auctionBase.set(room, base);
+    }
+    base.version = room.publicVersion;
+    // Splice inside the room object. Both fragments are JSON.stringify output.
+    return (
+      JSON.stringify({ version, savedAt, room: live }).slice(0, -2) +
+      base.suffix
+    );
+  }
+
+  function save(room, standingBid = false) {
     if (!enabled || room.destroyed) return true;
     const savedAt = Date.now();
     const data = { ...room };
@@ -74,7 +118,7 @@ function createCheckpointStore({
     return enqueue(room.code, {
       version,
       matches,
-      contents: JSON.stringify({ version, savedAt, room: data }),
+      contents: encode(room, data, version, savedAt, standingBid),
     });
   }
 

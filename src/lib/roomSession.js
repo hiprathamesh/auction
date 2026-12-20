@@ -61,6 +61,7 @@ function storedRoomSession(storage, code) {
 }
 
 export function initialRoomCode() {
+  if (import.meta.env.SSR) return "";
   const urlCode = new URLSearchParams(window.location.search).get("room");
   return (
     urlCode ||
@@ -135,11 +136,19 @@ export function wasSeatReplaced(code) {
   return readStorage("sessionStorage", replacementKey(code)) === "1";
 }
 
+// A background reconnect or kick should update the return URL only.
+let roomUrl =
+  !import.meta.env.SSR && window.location.pathname === "/"
+    ? new URL(window.location.href)
+    : null;
+roomUrl?.searchParams.delete("_arena_reload");
+export const playUrl = () => roomUrl ?? new URL(window.location.href);
 export function setRoomUrl(code) {
-  const url = new URL(window.location.href);
+  const url = new URL(playUrl());
   if (code) url.searchParams.set("room", code);
   else url.searchParams.delete("room");
   url.searchParams.delete("identity");
-  if (url.href !== window.location.href)
+  roomUrl = url;
+  if (window.location.pathname === "/" && url.href !== window.location.href)
     window.history.replaceState(null, "", url);
 }

@@ -3,6 +3,24 @@ import { TeamLogo } from "../components/Brand";
 import { PinField } from "../components/PinField";
 import { socket } from "../socket";
 
+async function identityRequest(path, options) {
+  let response, result;
+  try {
+    response = await fetch(path, { credentials: "same-origin", ...options });
+    result = await response.json();
+  } catch {
+    // A stopped backend can produce an empty proxy response.
+    throw new Error(
+      "Can’t reach the game server. Check your connection and try again.",
+    );
+  }
+  if (!response.ok)
+    throw new Error(
+      result?.error || "The identity service is unavailable. Please try again.",
+    );
+  return result;
+}
+
 export function LandingScreen(props) {
   const {
     playerCount,
@@ -25,6 +43,7 @@ export function LandingScreen(props) {
     recoverHost,
     identity,
     setIdentity,
+    initialRooms,
     clearError,
     onSignedOut,
     seatStatus,
@@ -44,7 +63,7 @@ export function LandingScreen(props) {
   const [pinChanged, setPinChanged] = useState(false);
   const [activeRooms, setActiveRooms] = useState(null);
   useEffect(() => {
-    if (!identity) return;
+    if (!identity || initialRooms?.identity === identity) return;
     const controller = new AbortController();
     fetch("/api/identity/rooms", { signal: controller.signal })
       .then((response) => {
@@ -57,7 +76,9 @@ export function LandingScreen(props) {
           setActiveRooms({ identity, rooms: [], unavailable: true });
       });
     return () => controller.abort();
-  }, [identity]);
+  }, [identity, initialRooms]);
+  const seats =
+    initialRooms?.identity === identity ? initialRooms : activeRooms;
   const canIdentify =
     /^[a-z][a-z0-9]{3,31}$/.test(identityInput) &&
     pin.length === 4 &&
@@ -70,16 +91,12 @@ export function LandingScreen(props) {
     setIdentityBusy(true);
     setIdentityError("");
     try {
-      const response = await fetch("/api/identity", {
+      const result = await identityRequest("/api/identity", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Arena-Rooms": "1" },
         body: JSON.stringify({ id: identityInput, pin }),
       });
-      const result = await response.json();
-      if (!response.ok)
-        throw new Error(result.error || "Could not identify you.");
-      setIdentity(result.id);
+      setIdentity(result.id, result.rooms);
       setPin("");
       clearError();
       socket.disconnect().connect();
@@ -101,15 +118,11 @@ export function LandingScreen(props) {
     setIdentityBusy(true);
     setIdentityError("");
     try {
-      const response = await fetch("/api/identity/pin", {
+      await identityRequest("/api/identity/pin", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
         body: JSON.stringify({ currentPin, newPin }),
       });
-      const result = await response.json();
-      if (!response.ok)
-        throw new Error(result.error || "Could not change your PIN.");
       closePinForm();
       setPinChanged(true);
     } catch (failure) {
@@ -122,11 +135,7 @@ export function LandingScreen(props) {
     setIdentityBusy(true);
     setIdentityError("");
     try {
-      const response = await fetch("/api/identity", {
-        method: "DELETE",
-        credentials: "same-origin",
-      });
-      if (!response.ok) throw new Error("Could not sign out.");
+      await identityRequest("/api/identity", { method: "DELETE" });
       setIdentity(null);
       closePinForm();
       setPinChanged(false);
@@ -210,25 +219,25 @@ export function LandingScreen(props) {
         {!seatOffer &&
           !seatStatus &&
           identity &&
-          activeRooms?.identity === identity &&
-          (activeRooms.rooms.length ? (
+          seats?.identity === identity &&
+          (seats.rooms.length ? (
             <section
               className="identity-panel room-seat-panel"
               aria-label="Your active rooms"
             >
               <h2>Your active rooms</h2>
-              {activeRooms.rooms.map(({ code, teamName }) => (
+              {seats.rooms.map((seat) => (
                 <button
-                  key={code}
+                  key={seat.code}
                   className="button secondary full-button"
                   disabled={Boolean(joinStatus)}
-                  onClick={() => openActiveRoom(code)}
+                  onClick={() => openActiveRoom(seat)}
                 >
-                  Resume {teamName} · {code}
+                  Resume {seat.teamName} · {seat.code}
                 </button>
               ))}
             </section>
-          ) : activeRooms.unavailable && view === "identity" ? (
+          ) : seats.unavailable && view === "identity" ? (
             <p role="status">
               Couldn’t load your active rooms. You can still use your room link.
             </p>

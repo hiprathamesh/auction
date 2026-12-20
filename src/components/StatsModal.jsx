@@ -12,6 +12,7 @@ export function StatsModal({ room, tab, setTab, onClose }) {
     ];
     focusable()[0]?.focus();
     const onKeyDown = (event) => {
+      if (dialog.closest("[hidden]")) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();

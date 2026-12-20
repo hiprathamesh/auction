@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useDeferredValue, useMemo } from "react";
+import { usePageState } from "../lib/pageState";
 import {
   formatMetric,
   metrics,
@@ -65,32 +66,107 @@ function PlayerName({ player }) {
 
 export function PlayersIndex() {
   const state = useData("/api/players");
-  const [role, setRole] = useState("All players");
-  const [sort, setSort] = useState("runs");
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState(0);
-  if (!state.data) return <Status state={state} section="players" />;
-  const search = query.trim().toLowerCase();
-  const filtered = state.data.players.filter(
-    (player) =>
-      (role === "All players" || roles[player.role] === role) &&
-      [
-        player.name,
-        player.role,
-        player.nationality,
-        player.legend ? "legend" : "",
-      ].some((value) => value?.toLowerCase().includes(search)),
-  );
+  const [role, setRole] = usePageState("role", "All players");
+  const [sort, setSort] = usePageState("sort", "runs");
+  const [query, setQuery] = usePageState("query", "");
+  const [savedPage, setPage] = usePageState("page", 0);
+  const search = useDeferredValue(query.trim().toLowerCase());
   const ranked = Boolean(metrics[sort]?.bottom);
-  const players = ranked
-    ? rankedRows(filtered, sort)
-    : filtered.sort(
-        (a, b) =>
-          (sort === "name" ? 0 : (b[sort] || 0) - (a[sort] || 0)) ||
-          a.name.localeCompare(b.name),
-      );
+  const indexed = useMemo(
+    () =>
+      state.data?.players.map((player) => ({
+        ...player,
+        searchTerms: [
+          player.name,
+          player.role,
+          player.nationality,
+          player.legend ? "legend" : "",
+        ]
+          .join("\0")
+          .toLowerCase(),
+      })) || [],
+    [state.data],
+  );
+  const ordered = useMemo(() => {
+    if (ranked) return rankedRows(indexed, sort);
+    return [...indexed].sort(
+      (a, b) =>
+        (sort === "name" ? 0 : (b[sort] || 0) - (a[sort] || 0)) ||
+        a.name.localeCompare(b.name),
+    );
+  }, [indexed, ranked, sort]);
+  const players = useMemo(() => {
+    const rows = ordered.filter(
+      (player) =>
+        (role === "All players" || roles[player.role] === role) &&
+        player.searchTerms.includes(search),
+    );
+    if (!ranked) return rows;
+    // Tied ranks are relative to the filtered list.
+    let rank = 0;
+    return rows.map((row, index) => {
+      if (!index || rows[index - 1].value !== row.value) rank = index + 1;
+      return { ...row, rank };
+    });
+  }, [ordered, role, ranked, search]);
+  // Returning to a filtered leaderboard after a visibility change can
+  // leave the old page beyond the last available row.
+  const page = Math.min(
+    savedPage,
+    Math.max(0, Math.ceil(players.length / pageSize) - 1),
+  );
   const start = page * pageSize;
-  const visible = players.slice(start, start + pageSize);
+  const visible = useMemo(
+    () => players.slice(start, start + pageSize),
+    [players, start],
+  );
+  const results = useMemo(
+    () => (
+      <Table
+        label="Player career leaderboard"
+        rows={visible}
+        columns={[
+          [
+            "Player",
+            (player, index) => (
+              <div className="hub-directory-name">
+                <span className="hub-position">
+                  {player.rank ?? start + index + 1}
+                </span>
+                <PlayerName player={player} />
+              </div>
+            ),
+          ],
+          ["Played", (player) => number(player.seasonsPlayed)],
+          ["Runs", (player) => number(player.runs)],
+          ["Wickets", (player) => number(player.wickets)],
+          ["MVP points", (player) => number(Math.round(player.mvpScore))],
+          ...(ranked
+            ? [
+                [sorts[sort], (player) => formatMetric(sort, player.value)],
+                [
+                  metrics[sort].sample === "bowlerBalls"
+                    ? "Overs"
+                    : sort === "averagePrice"
+                      ? "Sales"
+                      : "Balls",
+                  (player) =>
+                    metrics[sort].sample === "bowlerBalls"
+                      ? overs(player.bowlerBalls)
+                      : number(
+                          sort === "averagePrice"
+                            ? player.auctionSales
+                            : player.balls,
+                        ),
+                ],
+              ]
+            : []),
+        ]}
+      />
+    ),
+    [visible, ranked, sort, start],
+  );
+  if (!state.data) return <Status state={state} section="players" />;
   return (
     <Shell section="players">
       <Masthead
@@ -150,53 +226,7 @@ export function PlayersIndex() {
           )}
           {players.length ? (
             <>
-              <Table
-                label="Player career leaderboard"
-                rows={visible}
-                columns={[
-                  [
-                    "Player",
-                    (player, index) => (
-                      <div className="hub-directory-name">
-                        <span className="hub-position">
-                          {player.rank ?? start + index + 1}
-                        </span>
-                        <PlayerName player={player} />
-                      </div>
-                    ),
-                  ],
-                  ["Played", (player) => number(player.seasonsPlayed)],
-                  ["Runs", (player) => number(player.runs)],
-                  ["Wickets", (player) => number(player.wickets)],
-                  [
-                    "MVP points",
-                    (player) => number(Math.round(player.mvpScore)),
-                  ],
-                  ...(ranked
-                    ? [
-                        [
-                          sorts[sort],
-                          (player) => formatMetric(sort, player.value),
-                        ],
-                        [
-                          metrics[sort].sample === "bowlerBalls"
-                            ? "Overs"
-                            : sort === "averagePrice"
-                              ? "Sales"
-                              : "Balls",
-                          (player) =>
-                            metrics[sort].sample === "bowlerBalls"
-                              ? overs(player.bowlerBalls)
-                              : number(
-                                  sort === "averagePrice"
-                                    ? player.auctionSales
-                                    : player.balls,
-                                ),
-                        ],
-                      ]
-                    : []),
-                ]}
-              />
+              {results}
               <nav className="hub-pagination" aria-label="Leaderboard pages">
                 <button
                   className="hub-link"
@@ -532,7 +562,7 @@ function Bowling({ totals, seasons }) {
 
 function MatchLog({ id }) {
   const state = useData(`/api/players/${encodeURIComponent(id)}/matches`);
-  const [season, setSeason] = useState("");
+  const [season, setSeason] = usePageState("season", "");
   if (state.error)
     return (
       <p className="archive-note" role="alert">
@@ -568,7 +598,9 @@ function MatchLog({ id }) {
       {label}
     </a>
   );
-  const selected = season || String(matches[0].seasonId);
+  const selected = matches.some((match) => String(match.seasonId) === season)
+    ? season
+    : String(matches[0].seasonId);
   const highlights = [
     ["Career-best innings", bestBatting, batting],
     ["Career-best spell", bestBowling, bowling],
@@ -709,7 +741,7 @@ function Honours({ totals, seasons }) {
 
 export function PlayerProfile({ id }) {
   const state = useData("/api/players/" + encodeURIComponent(id));
-  const [tab, setTab] = useState("Overview");
+  const [tab, setTab] = usePageState("tab", "Overview");
   if (!state.data) return <Status state={state} section="players" />;
   const { player, totals, ranks, seasons } = state.data;
   return (

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { socket } from "../socket";
-import { money } from "./format";
 
 const staleView = new Set([
   "BIDDING_CLOSED",
@@ -24,11 +23,16 @@ export function useAuctionBid({
     (intent, receipt) => {
       if (pending.current !== intent) return;
       pending.current = null;
-      const message = receipt?.ok
-        ? `Bid of ${money(receipt.amount)} accepted for ${intent.player}.`
-        : receipt?.message ||
-          `Couldn’t confirm your bid for ${intent.player}. Check the current bid before trying again.`;
-      setFeedback({ kind: receipt?.ok ? "accepted" : "notice", message });
+      setFeedback(
+        receipt?.ok
+          ? null
+          : {
+              kind: "notice",
+              message:
+                receipt?.message ||
+                `Couldn’t confirm your bid for ${intent.player}. Check the current bid before trying again.`,
+            },
+      );
       if (!receipt || staleView.has(receipt.code)) syncRoom.current(true);
     },
     [syncRoom],
@@ -86,10 +90,7 @@ export function useAuctionBid({
       player: lot.player.name,
     };
     pending.current = intent;
-    setFeedback({
-      kind: "pending",
-      message: `Sending bid of ${money(expectedBid)}…`,
-    });
+    setFeedback({ kind: "pending" });
     const payload = { actionId, lotId: lot.id, multiplier, expectedBid };
     for (let attempt = 0; attempt < 2; attempt++) {
       if (socket.id !== intent.socketId || pending.current !== intent) return;

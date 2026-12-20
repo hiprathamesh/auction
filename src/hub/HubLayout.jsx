@@ -1,3 +1,5 @@
+import { usePageScroll } from "../lib/pageState";
+import { preparedPage, pageRequest } from "../lib/pageRequest";
 import { useEffect, useState } from "react";
 import { ArenaBrand } from "../components/Brand";
 import "../archive/season.css";
@@ -55,10 +57,20 @@ export function Shell({ section = "hub", children }) {
 }
 
 export function useData(url) {
-  const [state, setState] = useState({ loading: true });
+  const [state, setState] = useState(() => ({
+    data: preparedPage(url),
+    loading: !preparedPage(url),
+  }));
+  usePageScroll(
+    Boolean(
+      state.data &&
+      !url.endsWith("/matches") &&
+      (url !== "/api/players" || /^\/p\/?$/i.test(location.pathname)),
+    ),
+  );
   useEffect(() => {
     const controller = new AbortController();
-    fetch(url, { signal: controller.signal })
+    pageRequest(url, { signal: controller.signal })
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok) {
@@ -68,7 +80,7 @@ export function useData(url) {
           });
           return;
         }
-        setState({ data: result });
+        setState((old) => (old.data === result ? old : { data: result }));
       })
       .catch((error) => {
         if (error.name !== "AbortError")

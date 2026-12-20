@@ -47,3 +47,39 @@ test("checkpoint rewrites reference completed scorecards and keep the legacy rol
   assert.deepEqual(restored.matchResults, [scorecard]);
   assert.equal(restored.fixtures[0].result, restored.matchResults[0]);
 });
+
+test("bid checkpoints keep the latest receipt and invalidate cached rosters on a normal save", async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "auction-bid-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const store = createCheckpointStore({ enabled: true, directory });
+  const room = {
+    code: "ABCDE",
+    phase: "auction",
+    users: [{ id: "a", name: 'A "}₹', squad: [], socketId: "private" }],
+    currentLot: { id: "lot-1", currentBid: 1 },
+    auctionQueue: [{ id: "next" }],
+    recentBidActions: new Map(),
+    publicVersion: 1,
+  };
+  await store.save(room);
+  for (let i = 2; i <= 5; i++) {
+    room.publicVersion = i;
+    if (i === 4) {
+      room.users.push({ id: "b", squad: [] });
+      await store.save(room);
+      continue;
+    }
+    room.currentLot.currentBid = i;
+    room.recentBidActions.set("bid" + i, { ok: true, amount: i });
+    assert.equal(await store.save(room, true), true);
+    const saved = JSON.parse(
+      fs.readFileSync(path.join(directory, "ABCDE.json"), "utf8"),
+    );
+    assert.equal(saved.version, 1);
+    assert.equal(saved.room.currentLot.currentBid, i);
+    assert.equal(saved.room.users[0].socketId, undefined);
+    assert.equal(saved.room.users[0].name, room.users[0].name);
+    assert.equal(saved.room.users.length, room.users.length);
+    assert.deepEqual(saved.room.recentBidActions, [...room.recentBidActions]);
+  }
+});
