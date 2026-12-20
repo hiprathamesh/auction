@@ -194,6 +194,12 @@ test(
     await expect(friend.locator(".auction-player-name")).toHaveText(
       await host.locator(".auction-player-name").textContent(),
     );
+    await expect(host.locator(".bid-console")).toHaveCSS(
+      "position",
+      "relative",
+    );
+    await expect(friend.locator(".bid-console")).toHaveCSS("position", "fixed");
+    await expect(friend.locator(".bid-console .bid-button")).toBeInViewport();
     const base = Number(
       (await host.locator(".base-price-line strong").textContent()).replace(
         /[^\d.]/g,
@@ -432,6 +438,29 @@ test(
     ).toBeVisible();
     const mobileHint = await returning.locator(".bid-hint").boundingBox();
     assert.ok(mobileHint.x >= 0 && mobileHint.x + mobileHint.width <= 390);
+    await expect(
+      returning
+        .getByRole("region", { name: /Your signings/ })
+        .getByText(name, { exact: true }),
+    ).toBeVisible();
+    await host
+      .locator(".bidder-row-main")
+      .filter({ hasText: "Audit Friend" })
+      .click();
+    await expect(
+      host
+        .getByRole("region", { name: "Mumbai Indians squad" })
+        .getByText(name, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      host
+        .getByRole("region", { name: "Recent lots" })
+        .getByText(name, { exact: true }),
+    ).toBeVisible();
+    await host.locator(".upcoming-auction > summary").click();
+    await expect(host.locator(".upcoming-auction li").first()).toContainText(
+      "Up next",
+    );
     await freshContext.close();
     assert.deepEqual(errors, []);
     await hostContext.close();

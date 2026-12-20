@@ -863,7 +863,8 @@ test(
       await fresh.getByRole("button", { name: "Start auction" }).click();
       await expect(guest.locator(".auction-player-name")).toBeVisible();
       const mySquad = guest
-        .locator(".mini-player")
+        .getByRole("region", { name: /Your signings/ })
+        .getByRole("listitem")
         .filter({ hasText: pick.name });
       await expect(mySquad).toContainText("Retained");
       assert.deepEqual(errors, []);

@@ -2,6 +2,101 @@ import { useEffect, useState } from "react";
 import { TeamLogo } from "../components/Brand";
 import { AuctionTimer } from "../components/AuctionTimer";
 import { playerPath, playerStrengths } from "../lib/format";
+import rules from "../../shared/rules.json";
+
+const squadRoles = [
+  ["Batter", "Batters", "bat"],
+  ["Wicketkeeper", "Wicketkeepers", "wk"],
+  ["All-rounder", "All-rounders", "ar"],
+  ["Bowler", "Bowlers", "bowl"],
+];
+const roleStyles = Object.fromEntries(
+  squadRoles.map(([role, , style]) => [role, style]),
+);
+
+function RailPlayer({ player, role, price, next, positions, ratings }) {
+  return (
+    <li className={`auction-rail-player${next ? " is-next" : ""}`}>
+      <span
+        className="auction-rail-role"
+        data-role={roleStyles[player.role]}
+        title={player.role}
+      >
+        {role}
+      </span>
+      <div className="auction-rail-name">
+        <strong>{player.name}</strong>
+        <span className="auction-rail-meta">
+          {player.overseas ? "Overseas" : "Indian"}
+          {player.legend && <span className="auction-rail-legend">Legend</span>}
+          {positions && <span>Bat {positions}</span>}
+        </span>
+      </div>
+      <div className="auction-rail-value">
+        {next && <span>Up next</span>}
+        <strong>{price}</strong>
+      </div>
+      {ratings && (
+        <dl className="auction-rail-ratings">
+          {ratings.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value ?? "—"}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </li>
+  );
+}
+
+function AuctionSquad({
+  players,
+  money,
+  roleShort,
+  compare,
+  empty,
+  overall,
+  positions,
+}) {
+  if (!players.length) return <p className="auction-rail-empty">{empty}</p>;
+  return (
+    <div className="auction-rail-squad">
+      {squadRoles.map(([role, label]) => {
+        const group = players
+          .filter((player) => player.role === role)
+          .sort(compare);
+        if (!group.length) return null;
+        return (
+          <div className="auction-rail-group" key={role}>
+            <h4>
+              {label} <span>{group.length}</span>
+            </h4>
+            <ul className="auction-rail-list">
+              {group.map((player) => (
+                <RailPlayer
+                  key={player.id}
+                  player={player}
+                  role={roleShort[role]}
+                  price={
+                    player.retained ? "Retained" : money(player.purchasePrice)
+                  }
+                  positions={positions?.(player)}
+                  ratings={[
+                    ["OVR", player.ovr ?? overall?.[player.id]],
+                    ["BAT", player.batting],
+                    ["BOWL", player.bowling],
+                    ["FIELD", player.fielding],
+                  ]}
+                />
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function PlayerPortrait({ player }) {
   const [loaded, setLoaded] = useState(false);
@@ -81,6 +176,9 @@ export function AuctionScreen(props) {
     next.src = room.nextPortrait;
   }, [room.nextPortrait]);
   const profileHref = currentLot ? playerPath(currentLot.player.id) : null;
+  const leadingTeam = room.users.find(
+    (user) => user.id === currentLot?.currentBidderId,
+  );
   const strengths =
     room.settings.showRatings && currentLot
       ? playerStrengths(currentLot.player)
@@ -103,12 +201,7 @@ export function AuctionScreen(props) {
     <main className="wrap page-content auction-page">
       <div className="auction-toolbar">
         <div>
-          <div className="eyebrow">
-            <span className="eyebrow-line" /> THE AUCTION FLOOR
-          </div>
-          <h2>
-            Build your <em>championship squad.</em>
-          </h2>
+          <h2>Auction floor</h2>
         </div>
         <div className="auction-progress">
           <span>LOT {String(room.auctionLotsDone + 1).padStart(3, "0")}</span>
@@ -179,95 +272,54 @@ export function AuctionScreen(props) {
           {squadNeeds.length > 0 && (
             <p className="squad-needs">{squadNeeds.join(" · ")}</p>
           )}
+
           {!!room.upcomingLots?.length && (
-            <details className="upcoming-auction">
-              <summary className="arena-disclosure">
+            <details className="upcoming-auction auction-rail-panel">
+              <summary className="arena-disclosure auction-rail-heading">
                 <span>Next lots</span>
+                <span className="auction-rail-count">
+                  {room.upcomingLots.length}
+                </span>
               </summary>
-              <div className="upcoming-auction-label">Base price</div>
-              <ol className="upcoming-auction-list">
-                {room.upcomingLots.map((player) => (
-                  <li className="mini-player" key={player.id}>
-                    <span className="role-chip" title={player.role}>
-                      {roleShort[player.role]}
-                    </span>
-                    <div>
-                      <strong title={player.name}>{player.name}</strong>
-                      <span>{player.overseas ? "Overseas" : "Indian"}</span>
-                    </div>
-                    <b>{money(player.basePrice)}</b>
-                  </li>
+              <p className="auction-rail-caption">Base prices</p>
+              <ol className="auction-rail-list">
+                {room.upcomingLots.map((player, index) => (
+                  <RailPlayer
+                    key={player.id}
+                    player={player}
+                    role={roleShort[player.role]}
+                    price={money(player.basePrice)}
+                    next={index === 0}
+                  />
                 ))}
               </ol>
             </details>
           )}
-          <div className="squad-mini-list">
-            <div className="mini-list-title squad-list-header">
-              YOUR SIGNINGS <span>{me?.squadCount || 0}</span>
-            </div>
-            {me?.squad?.length ? (
-              [
-                ["BATTERS", me.squad.filter((p) => p.role === "Batter")],
-                [
-                  "WICKETKEEPERS",
-                  me.squad.filter((p) => p.role === "Wicketkeeper"),
-                ],
-                [
-                  "ALL-ROUNDERS",
-                  me.squad.filter((p) => p.role === "All-rounder"),
-                ],
-                ["BOWLERS", me.squad.filter((p) => p.role === "Bowler")],
-              ]
-                .filter(([, players]) => players.length)
-                .map(([title, players]) => (
-                  <div className="mini-squad-group" key={title}>
-                    <div className="mini-list-title">
-                      {title}
-                      <span>{players.length}</span>
-                    </div>
-                    {players
-                      .slice()
-                      .sort((a, b) =>
-                        sortPlayer(a, b, room.settings.showRatings),
-                      )
-                      .map((p) => (
-                        <div className="mini-player" key={p.id}>
-                          <span className="role-chip">{roleShort[p.role]}</span>
-                          <div className="mini-player-info">
-                            <strong>{p.name}</strong>
-                            <span>
-                              {p.overseas ? "Overseas" : "Indian"}
-                              {preferredPositions(p).length
-                                ? ` · BAT ${formatPreferredPositions(preferredPositions(p))}`
-                                : ""}
-                              {p.legend ? " · LEGEND" : ""}
-                            </span>
-                            <div className="mini-player-ratings">
-                              <span>
-                                OVR <b>{p.ovr ?? ownSquadOvrs[p.id] ?? "—"}</b>
-                              </span>
-                              <span>
-                                BAT <b>{p.batting ?? "—"}</b>
-                              </span>
-                              <span>
-                                BOWL <b>{p.bowling ?? "—"}</b>
-                              </span>
-                              <span>
-                                FIELD <b>{p.fielding ?? "—"}</b>
-                              </span>
-                            </div>
-                          </div>
-                          <b>
-                            {p.retained ? "Retained" : money(p.purchasePrice)}
-                          </b>
-                        </div>
-                      ))}
-                  </div>
-                ))
-            ) : (
-              <div className="empty-mini">Your first signing is waiting.</div>
-            )}
-          </div>
+          <section
+            className="auction-rail-panel"
+            aria-labelledby="auction-signings"
+          >
+            <h3 className="auction-rail-heading" id="auction-signings">
+              Your signings{" "}
+              <span className="auction-rail-count">
+                {me?.squadCount || 0}/25
+              </span>
+            </h3>
+            <AuctionSquad
+              players={me?.squad || []}
+              roleShort={roleShort}
+              money={money}
+              compare={(a, b) => sortPlayer(a, b, room.settings.showRatings)}
+              empty="Players you buy or retain appear here."
+              overall={ownSquadOvrs}
+              positions={(player) => {
+                const preferred = preferredPositions(player);
+                return preferred.length
+                  ? formatPreferredPositions(preferred)
+                  : "";
+              }}
+            />
+          </section>
         </aside>
         <section className="auction-center">
           <div className="current-set-label">
@@ -281,87 +333,100 @@ export function AuctionScreen(props) {
                 <span>PLAYER ON THE BLOCK</span>
                 <span>#{String(currentLot.lotNumber).padStart(3, "0")}</span>
               </div>
-              <a
-                className="player-avatar-large"
-                href={profileHref}
-                aria-label={profileLabel}
+              <div
+                className="auction-player-feature"
                 style={{
-                  "--team-color": currentLot.player.legend
+                  "--player-accent": currentLot.player.legend
                     ? "#cba4ff"
-                    : me?.teamColor,
+                    : leadingTeam?.teamColor || me?.teamColor,
                 }}
               >
-                <PlayerPortrait
-                  key={currentLot.player.id}
-                  player={currentLot.player}
-                />
-                <i>
-                  {currentLot.player.legend
-                    ? "LEGEND"
-                    : currentLot.player.nationality.toUpperCase()}
-                </i>
-              </a>
-              <h2 className="auction-player-name">
-                <a href={profileHref}>{currentLot.player.name}</a>
-              </h2>
-              <div className="player-tags">
-                <span>{currentLot.player.role}</span>
-                <span>
-                  {currentLot.player.overseas ? "OVERSEAS" : "INDIAN"}
-                </span>
-                {currentLot.player.legend && (
-                  <span className="legend-tag">IPL LEGEND</span>
-                )}
-                {preferredPositions(currentLot.player).length > 0 && (
-                  <span className="preferred-position-tag">
-                    PREFERRED BAT:{" "}
-                    {formatPreferredPositions(
-                      preferredPositions(currentLot.player),
-                    )}
-                  </span>
-                )}
                 <a
-                  className="auction-profile-link"
+                  className="player-avatar-large"
                   href={profileHref}
                   aria-label={profileLabel}
-                  title={profileLabel}
-                />
-              </div>
-              {room.settings.showRatings && (
-                <div className="ratings-strip">
-                  <div className="ovr-rating">
-                    <span>OVR</span>
-                    <strong>{currentLot.player.ovr}</strong>
+                >
+                  <PlayerPortrait
+                    key={currentLot.player.id}
+                    player={currentLot.player}
+                  />
+                  <i>
+                    {currentLot.player.legend
+                      ? "LEGEND"
+                      : currentLot.player.nationality.toUpperCase()}
+                  </i>
+                </a>
+                <div className="auction-player-details">
+                  <h2 className="auction-player-name">
+                    <a href={profileHref}>{currentLot.player.name}</a>
+                  </h2>
+                  <div className="player-tags">
+                    <span>{currentLot.player.role}</span>
+                    <span>
+                      {currentLot.player.overseas ? "OVERSEAS" : "INDIAN"}
+                    </span>
+                    {currentLot.player.legend && (
+                      <span className="legend-tag">IPL LEGEND</span>
+                    )}
+                    {preferredPositions(currentLot.player).length > 0 && (
+                      <span className="preferred-position-tag">
+                        PREFERRED BAT:{" "}
+                        {formatPreferredPositions(
+                          preferredPositions(currentLot.player),
+                        )}
+                      </span>
+                    )}
+                    <a
+                      className="auction-profile-link"
+                      href={profileHref}
+                      aria-label={profileLabel}
+                      title={profileLabel}
+                    />
                   </div>
-                  <div>
-                    <span>BATTING</span>
-                    <strong>{currentLot.player.batting}</strong>
-                  </div>
-                  <div>
-                    <span>BOWLING</span>
-                    <strong>{currentLot.player.bowling}</strong>
-                  </div>
-                  <div>
-                    <span>FIELDING</span>
-                    <strong>{currentLot.player.fielding}</strong>
+                  {room.settings.showRatings && (
+                    <div className="ratings-strip">
+                      <div className="ovr-rating">
+                        <span>OVR</span>
+                        <strong>{currentLot.player.ovr}</strong>
+                      </div>
+                      <div>
+                        <span>BATTING</span>
+                        <strong>{currentLot.player.batting}</strong>
+                      </div>
+                      <div>
+                        <span>BOWLING</span>
+                        <strong>{currentLot.player.bowling}</strong>
+                      </div>
+                      <div>
+                        <span>FIELDING</span>
+                        <strong>{currentLot.player.fielding}</strong>
+                      </div>
+                    </div>
+                  )}
+                  {strengths.length > 0 && (
+                    <p className="auction-player-strengths">
+                      {strengths.join(" · ")}
+                    </p>
+                  )}
+                  <div className="base-price-line">
+                    <span>BASE PRICE</span>
+                    <strong>{money(currentLot.basePrice)}</strong>
                   </div>
                 </div>
-              )}
-              {strengths.length > 0 && (
-                <p className="auction-player-strengths">
-                  {strengths.join(" · ")}
-                </p>
-              )}
-              <div className="base-price-line">
-                <span>BASE PRICE</span>
-                <strong>{money(currentLot.basePrice)}</strong>
               </div>
-              <AuctionTimer
-                lot={currentLot}
-                paused={room.auctionPaused}
-                bidSeconds={room.settings.bidSeconds}
-              />
-              <div className="bid-controls-row">
+              <div
+                className="bid-console"
+                style={{ "--bid-accent": leadingTeam?.teamColor }}
+              >
+                <p className="bid-console-player" aria-hidden="true">
+                  {currentLot.player.name}
+                </p>
+                <AuctionTimer
+                  lot={currentLot}
+                  paused={room.auctionPaused}
+                  bidSeconds={room.settings.bidSeconds}
+                  leader={leadingTeam}
+                />
                 <button
                   className={`button bid-button ${isMyBid ? "leading" : ""}`}
                   disabled={!canBidAt(1)}
@@ -377,6 +442,8 @@ export function AuctionScreen(props) {
                     "YOU ARE THE HIGHEST BIDDER"
                   ) : legendLimitReached ? (
                     "LEGEND LIMIT REACHED"
+                  ) : room.auctionPaused ? (
+                    "BIDDING PAUSED"
                   ) : !canBidAt(1) ? (
                     me?.purse < nextBid(currentLot) ? (
                       "PURSE TOO LOW"
@@ -390,33 +457,45 @@ export function AuctionScreen(props) {
                     </>
                   )}
                 </button>
-                {configuredMultipliers.map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    className="button bid-multiplier-button"
-                    disabled={!canBidAt(n)}
-                    onClick={() => placeBid(n)}
-                    title={
-                      currentLot.currentBidderId
-                        ? `Bid ${n} increments: ${money(bidPriceFor(n))}`
-                        : `Opening bid: ${money(bidPriceFor(n))} (base plus ${n - 1} increments)`
-                    }
-                    aria-label={
-                      currentLot.currentBidderId
-                        ? `Bid ${n} increments: ${money(bidPriceFor(n))}`
-                        : `Opening bid: ${money(bidPriceFor(n))} (base plus ${n - 1} increments)`
-                    }
+                {bidFeedback && (
+                  <p
+                    className="bid-feedback"
+                    role="status"
+                    data-kind={bidFeedback.kind}
                   >
-                    ×{n}
-                  </button>
-                ))}
+                    {bidFeedback.message}
+                  </p>
+                )}
+                {configuredMultipliers.length > 0 && (
+                  <div
+                    className="bid-multipliers"
+                    role="group"
+                    aria-label="Bid multipliers"
+                  >
+                    {configuredMultipliers.map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        className="button bid-multiplier-button"
+                        disabled={!canBidAt(n)}
+                        onClick={() => placeBid(n)}
+                        title={
+                          currentLot.currentBidderId
+                            ? `Bid ${n} increments: ${money(bidPriceFor(n))}`
+                            : `Opening bid: ${money(bidPriceFor(n))} (base plus ${n - 1} increments)`
+                        }
+                        aria-label={
+                          currentLot.currentBidderId
+                            ? `Bid ${n} increments: ${money(bidPriceFor(n))}`
+                            : `Opening bid: ${money(bidPriceFor(n))} (base plus ${n - 1} increments)`
+                        }
+                      >
+                        ×{n}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-              {bidFeedback && (
-                <p className="bid-feedback" role="status">
-                  {bidFeedback.message}
-                </p>
-              )}
               <button
                 className={`button out-button ${isMyOut ? "marked-out" : ""}`}
                 disabled={!canMarkOut}
@@ -552,30 +631,33 @@ export function AuctionScreen(props) {
           )}
         </section>
         <aside className="auction-right-rail">
-          <div className="glass-card bids-panel">
+          <section
+            className="glass-card bids-panel"
+            aria-labelledby="auction-bidders"
+          >
             <div className="panel-header">
-              <div>
-                <span className="section-kicker">IN THE ROOM</span>
-                <h3>Teams bidding</h3>
-              </div>
-              <span className="small-count">{room.users.length}</span>
+              <h3 id="auction-bidders">Teams bidding</h3>
+              <span className="auction-rail-count">
+                {room.users.length} teams
+              </span>
             </div>
             {room.users.map((u) => {
               const expanded = expandedBidderId === u.id && u.id !== meId;
-              const bidderPlayers = expanded
-                ? [...u.squad].sort((a, b) => {
-                    const roleOrder = {
-                      Batter: 0,
-                      Wicketkeeper: 1,
-                      "All-rounder": 2,
-                      Bowler: 3,
-                    };
-                    return (
-                      (roleOrder[a.role] ?? 4) - (roleOrder[b.role] ?? 4) ||
-                      a.name.localeCompare(b.name)
-                    );
-                  })
-                : [];
+              const isSelf = u.id === meId;
+              const state = !u.connected
+                ? "idle"
+                : u.id === currentLot?.currentBidderId
+                  ? "leading"
+                  : currentLot?.outUserIds?.includes(u.id)
+                    ? "out"
+                    : currentLot
+                      ? "in"
+                      : "idle";
+              const status = !u.connected
+                ? "Offline"
+                : { leading: "Leading", out: "Out", in: "In", idle: "Waiting" }[
+                    state
+                  ];
               return (
                 <div className="bidder-entry" key={u.id}>
                   <div
@@ -604,29 +686,19 @@ export function AuctionScreen(props) {
                       />
                       <div>
                         <div className="bidder-name-line">
-                          <strong>
-                            {u.name}
-                            {u.id === meId ? " · YOU" : ""}
-                          </strong>
-                          <span
-                            className={`bidder-state-chip ${!currentLot ? "idle" : u.id === currentLot.currentBidderId ? "leading" : currentLot.outUserIds?.includes(u.id) ? "out" : "in"}`}
-                          >
-                            {!currentLot
-                              ? "WAIT"
-                              : u.id === currentLot.currentBidderId
-                                ? "LEADING"
-                                : currentLot.outUserIds?.includes(u.id)
-                                  ? "OUT"
-                                  : "IN"}
-                          </span>
+                          <strong>{u.name}</strong>
+                          {isSelf && <span className="bidder-you">You</span>}
                         </div>
-                        <span>
-                          {u.squadCount} players · {u.overseasCount}/8 overseas
-                          · {u.legendCount || 0}/{legendLimitLabel} legends
-                          {!u.connected ? " · OFFLINE" : ""}
+                        <span className="bidder-franchise">{u.teamName}</span>
+                      </div>
+                      <div className="bidder-bid-meta">
+                        <b aria-label={`Remaining purse ${money(u.purse)}`}>
+                          {money(u.purse)}
+                        </b>
+                        <span className={`bidder-state-chip ${state}`}>
+                          {status}
                         </span>
                       </div>
-                      <b>{money(u.purse)}</b>
                       {u.id !== meId && (
                         <span
                           className={`bidder-expand-chevron ${expanded ? "expanded" : ""}`}
@@ -634,6 +706,10 @@ export function AuctionScreen(props) {
                           ⌄
                         </span>
                       )}
+                      <span className="bidder-squad-count">
+                        {u.squadCount}/25 players · {u.overseasCount}/8 overseas
+                        · {u.legendCount || 0}/{legendLimitLabel} legends
+                      </span>
                     </button>
                     {isHost && u.id !== meId && (
                       <button
@@ -643,99 +719,97 @@ export function AuctionScreen(props) {
                         aria-label={`Remove ${u.name} from room`}
                         onClick={() => kickUser(u)}
                       >
-                        ×
+                        <span aria-hidden="true">×</span>
                       </button>
                     )}
                   </div>
                   {expanded && (
-                    <div className="bidder-squad-preview">
-                      <div className="bidder-preview-summary">
-                        <span>{u.teamShort} SQUAD</span>
-                        <b>
-                          {u.squadCount}/25 · {u.legendCount || 0} legends ·{" "}
-                          {u.overseasCount}/8 overseas
-                        </b>
+                    <section
+                      className="bidder-squad-preview"
+                      style={{ "--squad-accent": u.teamColor }}
+                      aria-label={u.teamName + " squad"}
+                    >
+                      <h4 className="auction-rail-heading">
+                        {u.teamName}
+                        <span className="auction-rail-count">
+                          {u.squadCount}/25
+                        </span>
+                      </h4>
+                      <div className="auction-squad-summary">
+                        <span>{u.overseasCount}/8 overseas</span>
+                        <span>{u.legendCount || 0} legends</span>
                       </div>
-                      {bidderPlayers.length ? (
-                        <div className="bidder-preview-list">
-                          {bidderPlayers.map((player) => (
-                            <div
-                              className="bidder-preview-player"
-                              key={player.id}
-                            >
-                              <span className="role-chip">
-                                {roleShort[player.role]}
-                              </span>
-                              <div className="bidder-preview-player-info">
-                                <strong>{player.name}</strong>
-                                <small>
-                                  {player.overseas ? "OVERSEAS" : "INDIAN"}
-                                  {player.legend ? " · LEGEND" : ""}
-                                </small>
-                                <div className="bidder-preview-ratings">
-                                  <span>
-                                    OVR <b>{player.ovr ?? "—"}</b>
-                                  </span>
-                                  <span>
-                                    BAT <b>{player.batting ?? "—"}</b>
-                                  </span>
-                                  <span>
-                                    BOWL <b>{player.bowling ?? "—"}</b>
-                                  </span>
-                                  <span>
-                                    FIELD <b>{player.fielding ?? "—"}</b>
-                                  </span>
-                                </div>
-                              </div>
-                              <b>
-                                {player.retained
-                                  ? "Retained"
-                                  : money(player.purchasePrice)}
-                              </b>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="bidder-preview-empty">
-                          No players in the squad yet.
-                        </div>
-                      )}
-                    </div>
+                      <AuctionSquad
+                        players={u.squad}
+                        roleShort={roleShort}
+                        money={money}
+                        compare={(a, b) => a.name.localeCompare(b.name)}
+                        empty="No players in this squad yet."
+                      />
+                    </section>
                   )}
                 </div>
               );
             })}
-          </div>
-          <div className="glass-card recent-panel">
+          </section>
+          <section
+            className="glass-card recent-panel"
+            aria-labelledby="auction-recent"
+          >
             <div className="panel-header">
-              <div>
-                <span className="section-kicker">RECENT LOTS</span>
-                <h3>Last sold</h3>
-              </div>
-              <span className="small-count">
-                {room.soldCount ?? room.sold.length}
+              <h3 id="auction-recent">Recent lots</h3>
+              <span className="auction-rail-count">
+                {room.soldCount ?? room.sold.length} sold
               </span>
             </div>
-            {room.lotHistory
-              .slice(-5)
-              .reverse()
-              .map((lot) => (
-                <div
-                  className="recent-lot"
-                  key={`${lot.lotNumber}-${lot.playerId}`}
-                >
-                  <div>
-                    <strong>{lot.playerName}</strong>
-                    <span>
-                      {lot.teamName || "No bids"} · {lot.set}
-                    </span>
-                  </div>
-                  <b className={lot.result === "UNSOLD" ? "unsold-price" : ""}>
-                    {lot.price ? money(lot.price) : "UNSOLD"}
-                  </b>
-                </div>
-              ))}
-          </div>
+            {room.lotHistory.length ? (
+              <ol className="recent-lot-list">
+                {room.lotHistory
+                  .slice(-5)
+                  .reverse()
+                  .map((lot) => {
+                    const team = rules.franchises.find(
+                      (franchise) => franchise.name === lot.teamName,
+                    );
+                    const unsold = lot.result === "UNSOLD";
+                    return (
+                      <li
+                        className={`recent-lot${unsold ? " is-unsold" : ""}`}
+                        key={`${lot.lotNumber}-${lot.playerId}`}
+                        style={{ "--lot-accent": team?.color }}
+                      >
+                        {team ? (
+                          <TeamLogo
+                            teamKey={team.short}
+                            short={team.short}
+                            className="recent-lot-crest"
+                            title={team.name}
+                          />
+                        ) : (
+                          <span className="recent-lot-number">
+                            #{lot.lotNumber}
+                          </span>
+                        )}
+                        <div className="recent-lot-player">
+                          <strong>{lot.playerName}</strong>
+                          <span>{lot.teamName || lot.set}</span>
+                        </div>
+                        <div className="recent-lot-result">
+                          <b>{unsold ? "Unsold" : money(lot.price)}</b>
+                          {!unsold && (
+                            <span>
+                              {lot.result === "RTM" ? "RTM" : lot.set}
+                            </span>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+              </ol>
+            ) : (
+              <p className="auction-rail-empty">Completed lots appear here.</p>
+            )}
+          </section>
           {isHost && (
             <div className="host-actions glass-card">
               <span className="section-kicker">HOST TOOLS</span>

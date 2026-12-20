@@ -139,19 +139,16 @@ export function LandingScreen(props) {
     }
   };
   return (
-    <main className="landing wrap">
+    <main className="landing broadcast-landing wrap">
       <section className="hero-copy">
-        <div className="eyebrow">
-          <span className="eyebrow-line" /> YOUR FRIEND GROUP. YOUR AUCTION.
-        </div>
         <h1>
           Build a squad.
           <br />
           <em>Own the league.</em>
         </h1>
         <p>
-          Run your own IPL auction room, battle for the best players, then watch
-          your XI go head-to-head in a fast, live tournament simulation.
+          Bid for IPL players with friends, build your playing XI, and watch
+          your teams compete in a simulated T20 season.
         </p>
         <div className="hero-facts">
           <div>
@@ -162,24 +159,16 @@ export function LandingScreen(props) {
             <strong>{playerCount ?? "—"}</strong>
             <span>players incl. legends</span>
           </div>
-          <div>
-            <strong>1</strong>
-            <span>hosted room</span>
-          </div>
-        </div>
-        <div className="hero-footnote">
-          <span className="live-dot" /> PRIVATE ROOM · NO BOTS · UP TO 10
-          FRIENDS
         </div>
       </section>
-      <section className="join-card glass-card">
-        <div className="card-topline">
-          <span>GET IN THE GAME</span>
-          <span className="card-step">01 / 04</span>
-        </div>
-        <div className="mode-tabs">
+      <section className="join-card glass-card" aria-labelledby="room-heading">
+        <h2 id="room-heading" className="room-heading">
+          Auction rooms
+        </h2>
+        <div className="mode-tabs" role="group" aria-label="Room actions">
           <button
             className={view === "create" ? "active" : ""}
+            aria-pressed={view === "create"}
             disabled={Boolean(joinStatus)}
             onClick={() => setView("create")}
           >
@@ -187,24 +176,11 @@ export function LandingScreen(props) {
           </button>
           <button
             className={view === "join" ? "active" : ""}
+            aria-pressed={view === "join"}
             disabled={Boolean(joinStatus)}
             onClick={() => setView("join")}
           >
             Join a room
-          </button>
-          <button
-            className={view === "recover" ? "active" : ""}
-            disabled={Boolean(joinStatus)}
-            onClick={() => setView("recover")}
-          >
-            Recover host
-          </button>
-          <button
-            className={view === "identity" ? "active" : ""}
-            disabled={Boolean(joinStatus)}
-            onClick={() => setView("identity")}
-          >
-            Identity
           </button>
         </div>
         {!seatOffer &&
@@ -533,11 +509,28 @@ export function LandingScreen(props) {
                   : "Waiting for the room to confirm your seat."}
               </small>
             )}
-            <div className="secure-note">
-              <span>◇</span> Private room · Share the room link with friends.
-            </div>
           </>
         )}
+        <div
+          className="room-utilities"
+          role="group"
+          aria-label="Room and account tools"
+        >
+          <button
+            aria-pressed={view === "recover"}
+            disabled={Boolean(joinStatus)}
+            onClick={() => setView("recover")}
+          >
+            Recover host
+          </button>
+          <button
+            aria-pressed={view === "identity"}
+            disabled={Boolean(joinStatus)}
+            onClick={() => setView("identity")}
+          >
+            Identity
+          </button>
+        </div>
       </section>
     </main>
   );
