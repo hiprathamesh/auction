@@ -18,7 +18,11 @@ const { createSeasonStore, makeSeasonSnapshot } = require("./seasons");
 const { createIdentityStore, COOKIE, SESSION_MS } = require("./identity");
 const { createIdentityWorker } = require("./identityWorker");
 const { createAuctionMetrics } = require("./auctionMetrics");
-const { compactChannel, supportsCompactRoom } = require("./roomWire");
+const {
+  clearRoomReplay,
+  compactChannel,
+  supportsCompactRoom,
+} = require("./roomWire");
 const zlib = require("node:zlib");
 
 const PORT = Number(process.env.PORT || 4173);
@@ -187,11 +191,34 @@ const checkpoints = createCheckpointStore({
 function registerRoom(room) {
   if (checkpoints.enabled) room.saveCheckpoint = checkpoints.save;
   room.recordCompletedSeason = () => recordCompletedSeason(room);
+  room.isArchivedSeasonHidden = () => {
+    try {
+      return !seasonStore.isVisible(room.archivedSeasonId);
+    } catch (error) {
+      console.error("Could not verify a room's archived season:", error);
+      return true;
+    }
+  };
   room.findPlayer = (id) => playersById.get(id);
   room.verifySeatIdentity = (user) => {
     const socket = io.sockets.sockets.get(user.socketId);
     return Boolean(socket && hasSeatIdentity(socket, user));
   };
+  room.previousSeasonUnavailable = Boolean(room.previousSeason);
+  if (room.previousSeason) {
+    try {
+      room.previousSeasonUnavailable = !seasonStore.isVisible(
+        room.previousSeason.id,
+      );
+      if (room.previousSeasonUnavailable && room.phase === "lobby")
+        game.updatePreviousSeason(room, seasonStore.latestRoster());
+    } catch (error) {
+      console.error(
+        "Could not verify a restored room's season reference:",
+        error,
+      );
+    }
+  }
   rooms.set(room.code, room);
 }
 for (const restored of checkpoints.load(idleHours * 60 * 60 * 1000))
@@ -366,7 +393,7 @@ app.get("/api/hub", requireIdentity, (req, res) => {
         6,
       ),
       people: seasonStore.coPlayers(req.identityId),
-      leaders: seasonStore.playerLeaders(6),
+      leaders: seasonStore.playerLeaders(6, req.identityId),
     });
   } catch (error) {
     console.error("Could not load hub:", error);
@@ -378,7 +405,7 @@ app.get("/api/users/:id", requireIdentity, (req, res) => {
   if (!/^[a-z][a-z0-9]{3,31}$/.test(id) || !identities.exists(id))
     return res.status(404).json({ error: "User not found." });
   try {
-    const seasons = seasonStore.userSeasons(id);
+    const seasons = seasonStore.userSeasons(id, req.identityId);
     res.set("Cache-Control", "no-store").json({
       id,
       seasons,
@@ -395,10 +422,12 @@ app.get("/api/users/:id", requireIdentity, (req, res) => {
     res.status(500).json({ error: "User profile is unavailable." });
   }
 });
-app.get("/api/players", requireIdentity, (_req, res) => {
+app.get("/api/players", requireIdentity, (req, res) => {
   try {
     const leaders = new Map(
-      seasonStore.playerLeaders(10000).map((item) => [item.id, item]),
+      seasonStore
+        .playerLeaders(10000, req.identityId)
+        .map((item) => [item.id, item]),
     );
     const statsFor = (id) => {
       const { id: _id, name: _name, ...stats } = leaders.get(id) || {};
@@ -415,7 +444,7 @@ app.get("/api/players", requireIdentity, (_req, res) => {
     }));
     for (const [id, leader] of leaders)
       if (!players.some((player) => player.id === id)) {
-        const latest = seasonStore.playerSeasons(id)[0];
+        const latest = seasonStore.playerSeasons(id, req.identityId)[0];
         players.push({
           id,
           name: leader.name,
@@ -441,7 +470,7 @@ app.get("/api/players/:id/matches", requireIdentity, (req, res) => {
   try {
     res
       .set("Cache-Control", "no-store")
-      .json({ matches: seasonStore.playerMatchLog(id) });
+      .json({ matches: seasonStore.playerMatchLog(id, req.identityId) });
   } catch (error) {
     console.error("Could not load player matches:", error);
     res.status(500).json({ error: "Player match log is unavailable." });
@@ -464,21 +493,22 @@ app.get("/api/players/:id", (req, res) => {
       (entry) => entry.id === req.params.id,
     );
     res.set("Cache-Control", "no-store");
-    if (!signedIn(req)) {
+    const identityId = signedIn(req);
+    if (!identityId) {
       if (!catalogPlayer)
         return res
           .status(401)
           .json({ error: "Identify yourself to continue." });
       return res.json({ player: profilePlayer(catalogPlayer) });
     }
-    const seasons = seasonStore.playerSeasons(req.params.id);
+    const seasons = seasonStore.playerSeasons(req.params.id, identityId);
     const player =
       catalogPlayer ||
       (seasons[0] ? { id: req.params.id, ...seasons[0] } : null);
     if (!player) return res.status(404).json({ error: "Player not found." });
     const sum = (key) =>
       seasons.reduce((total, row) => total + (Number(row[key]) || 0), 0);
-    const leaders = seasonStore.playerLeaders(10000);
+    const leaders = seasonStore.playerLeaders(10000, identityId);
     const own = leaders.find((row) => row.id === player.id);
     const ranks = Object.fromEntries(
       Object.entries(careerMetrics).map(([key, metric]) => {
@@ -564,7 +594,7 @@ app.get(
     if (!Number.isSafeInteger(id) || id < 1)
       return res.status(404).json({ error: "Season not found." });
     try {
-      const season = seasonStore.get(id);
+      const season = seasonStore.getForViewer(id, req.identityId);
       const match = season?.matches.find(
         (entry) => entry.id === req.params.matchId,
       );
@@ -596,7 +626,7 @@ app.get("/api/seasons/:id", requireIdentity, (req, res) => {
   if (!Number.isSafeInteger(id) || id < 1)
     return res.status(404).json({ error: "Season not found." });
   try {
-    const season = seasonStore.get(id);
+    const season = seasonStore.getForViewer(id, req.identityId);
     if (!season) return res.status(404).json({ error: "Season not found." });
     season.matches = season.matches.map(({ ballByBall, ...match }) => ({
       ...match,
@@ -608,6 +638,80 @@ app.get("/api/seasons/:id", requireIdentity, (req, res) => {
     res.status(500).json({ error: "Season archive is unavailable." });
   }
 });
+function updateRoomsForSeason(id, { visible, deleted = false }) {
+  let latestRoster;
+  for (const room of rooms.values()) {
+    try {
+      if (!visible) clearRoomReplay(room);
+      const roomArchiveChanged = room.archivedSeasonId === id;
+      const usesSeason = room.previousSeason?.id === id;
+      let retentionChanged = false;
+      let needsRetentionReview = false;
+      if (room.phase === "lobby") {
+        if (usesSeason || (visible && room.settings.retentionEnabled)) {
+          if (latestRoster === undefined)
+            latestRoster = seasonStore.latestRoster();
+          if (
+            (usesSeason || latestRoster?.id === id) &&
+            (room.previousSeasonUnavailable ||
+              (room.previousSeason?.id ?? null) !== (latestRoster?.id ?? null))
+          ) {
+            needsRetentionReview = game.updatePreviousSeason(
+              room,
+              latestRoster,
+            );
+            retentionChanged = true;
+          }
+        }
+      } else if (usesSeason) {
+        // Keep the source used to start the auction for RTM, while removing its archive reference.
+        room.previousSeasonUnavailable = !visible;
+      }
+      if (roomArchiveChanged && deleted) {
+        room.archivedSeasonId = null;
+        room.settings.recordSeason = false;
+        room.lastNotice = {
+          kind: "seasonDeleted",
+          text: `Season ${id} was deleted from the archive.`,
+        };
+      }
+      if (roomArchiveChanged || usesSeason || retentionChanged)
+        game.broadcast(
+          io,
+          room,
+          needsRetentionReview || (roomArchiveChanged && deleted),
+        );
+    } catch (error) {
+      console.error("Could not update a room's season references:", error);
+    }
+  }
+}
+app.patch(
+  "/api/seasons/:id/visibility",
+  sameOrigin,
+  requireIdentity,
+  express.json({ limit: "1kb" }),
+  (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1)
+      return res.status(404).json({ error: "Season not found." });
+    const hidden = req.body?.hidden;
+    if (typeof hidden !== "boolean")
+      return res.status(400).json({ error: "Invalid season visibility." });
+    try {
+      if (!seasonStore.setHidden(id, req.identityId, hidden))
+        return res.status(404).json({ error: "Season not found." });
+      updateRoomsForSeason(id, { visible: !hidden });
+      return res.json({ hidden });
+    } catch (error) {
+      console.error("Could not change season visibility:", error);
+      return res
+        .status(500)
+        .json({ error: "Could not change season visibility." });
+    }
+  },
+);
 app.delete("/api/seasons/:id", sameOrigin, (req, res) => {
   res.set("Cache-Control", "no-store");
   const id = Number(req.params.id);
@@ -640,24 +744,7 @@ app.delete("/api/seasons/:id", sameOrigin, (req, res) => {
   try {
     if (!seasonStore.remove(id))
       return res.status(404).json({ error: "Season not found." });
-    for (const room of rooms.values()) {
-      if (room.archivedSeasonId === id) {
-        room.archivedSeasonId = null;
-        room.settings.recordSeason = false;
-        room.lastNotice = {
-          kind: "seasonDeleted",
-          text: `Season ${id} was deleted from the archive.`,
-        };
-        try {
-          game.broadcast(io, room);
-        } catch (error) {
-          console.error(
-            "Could not notify a room of the deleted season:",
-            error,
-          );
-        }
-      }
-    }
+    updateRoomsForSeason(id, { visible: false, deleted: true });
     return res.json({ ok: true });
   } catch (error) {
     console.error("Could not delete season:", error);
@@ -1369,6 +1456,8 @@ io.on("connection", (socket) => {
         .digest("hex");
       const saved = seasonStore.save(room.seasonKey, makeSeasonSnapshot(room));
       room.archivedSeasonId = saved.id;
+      if (room.isArchivedSeasonHidden())
+        return fail("This season is unavailable in the archive.");
       room.lastNotice = {
         kind: "seasonRecorded",
         text: `Season ${saved.id} was recorded.`,
@@ -1624,8 +1713,13 @@ io.on("connection", (socket) => {
           "Remove guest seats before turning on identified-only access.",
         );
     }
-    if (patch.retentionEnabled === true && room.previousSeason === undefined)
+    if (
+      patch.retentionEnabled === true &&
+      (!room.settings.retentionEnabled || room.previousSeason === undefined)
+    ) {
       room.previousSeason = seasonStore.latestRoster();
+      room.previousSeasonUnavailable = false;
+    }
     if (typeof patch.identifiedOnly === "boolean")
       room.settings.identifiedOnly = patch.identifiedOnly;
     const { retentionEnabled, retentionLimit, includeLegends } = room.settings;

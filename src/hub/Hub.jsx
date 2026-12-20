@@ -37,6 +37,7 @@ function SeasonRows({ seasons }) {
               <small>
                 {date(season.completedAt)} · {season.teamCount} teams ·{" "}
                 {season.matchCount} matches
+                {season.hidden && " · Hidden"}
               </small>
             </span>
             <span className="hub-season-result">

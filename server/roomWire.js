@@ -33,6 +33,13 @@ function seedCompact(room, snapshot, version) {
   if (!stateFor(room).compact) compactPatch(room, snapshot, version, version);
 }
 
+function clearRoomReplay(room) {
+  const state = stateByRoom.get(room);
+  if (!state) return;
+  state.recent = [];
+  state.bytes = 0;
+}
+
 function compactPatch(room, snapshot, previousVersion, version) {
   const state = stateFor(room);
   const { users, currentLot, ...publicFields } = snapshot;
@@ -112,6 +119,7 @@ module.exports = {
   compactChannel,
   supportsCompactRoom,
   seedCompact,
+  clearRoomReplay,
   compactPatch,
   replayRoom,
   roomRecipients,

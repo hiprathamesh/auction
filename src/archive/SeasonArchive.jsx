@@ -989,69 +989,108 @@ function Auction({ season }) {
   );
 }
 
-function DeleteSeason({ season }) {
-  const [open, setOpen] = useState(false);
+function SeasonActions({ season, onVisibilityChange }) {
+  const [action, setAction] = useState(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const remove = async (event) => {
+  const deleting = action === "delete";
+  const visibilityLabel = season.hidden ? "Restore" : "Hide";
+  const close = () => {
+    setAction(null);
+    setConfirmed(false);
+    setError("");
+  };
+  const submit = async (event) => {
     event.preventDefault();
-    if (!confirmed || busy) return;
+    if (busy || (deleting && !confirmed)) return;
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(`/api/seasons/${season.id}`, {
-        method: "DELETE",
-        credentials: "same-origin",
-      });
+      const path = `/api/seasons/${season.id}`;
+      const response = deleting
+        ? await fetch(path, { method: "DELETE" })
+        : await fetch(`${path}/visibility`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ hidden: !season.hidden }),
+          });
       const result = await response.json();
       if (!response.ok)
-        throw new Error(result.error || "Could not delete this season.");
-      window.location.assign("/s");
+        throw new Error(result.error || "Could not update this season.");
+      if (deleting) window.location.assign("/s");
+      else {
+        onVisibilityChange(result.hidden);
+        close();
+        setBusy(false);
+      }
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
     }
   };
   return (
-    <section className="archive-owner">
-      {!open ? (
-        <button className="archive-owner-toggle" onClick={() => setOpen(true)}>
-          Delete this season
-        </button>
+    <section
+      className="archive-owner"
+      id="season-actions"
+      aria-label="Season actions"
+    >
+      {!action ? (
+        <div className="archive-owner-actions">
+          <button
+            className="archive-owner-toggle"
+            onClick={() => setAction("visibility")}
+          >
+            {visibilityLabel} this season
+          </button>
+          <button
+            className="archive-owner-toggle"
+            onClick={() => setAction("delete")}
+          >
+            Delete this season
+          </button>
+        </div>
       ) : (
-        <form className="archive-owner-form" onSubmit={remove}>
-          <h2>Delete season {season.id}?</h2>
+        <form
+          className={`archive-owner-form${deleting ? "" : " archive-visibility-form"}`}
+          onSubmit={submit}
+        >
+          <h2>
+            {deleting ? "Delete" : visibilityLabel} season {season.id}?
+          </h2>
           <p>
-            This permanently removes this season and its scorecards from the
-            archive. Other seasons are unaffected.
+            {deleting
+              ? "This permanently removes this season and its scorecards from the archive. Other seasons are unaffected."
+              : season.hidden
+                ? "Other people will be able to see this season again, including its stats, honors and scorecards."
+                : "Only you will be able to see this season. You can find it in your Hub and restore it with all its records intact."}
           </p>
-          <label className="archive-owner-confirm">
-            <input
-              type="checkbox"
-              checked={confirmed}
-              onChange={(event) => setConfirmed(event.target.checked)}
-            />{" "}
-            I understand that season {season.id} will be permanently deleted.
-          </label>
+          {deleting && (
+            <label className="archive-owner-confirm">
+              <input
+                type="checkbox"
+                checked={confirmed}
+                onChange={(event) => setConfirmed(event.target.checked)}
+              />{" "}
+              I understand that season {season.id} will be permanently deleted.
+            </label>
+          )}
           {error && (
             <p role="alert" className="archive-owner-error">
               {error}
             </p>
           )}
           <div>
-            <button type="submit" disabled={!confirmed || busy}>
-              {busy ? "Deleting…" : "Permanently delete season"}
+            <button type="submit" disabled={busy || (deleting && !confirmed)}>
+              {deleting
+                ? busy
+                  ? "Deleting…"
+                  : "Permanently delete season"
+                : busy
+                  ? "Saving…"
+                  : `${visibilityLabel} season`}
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setOpen(false);
-                setConfirmed(false);
-                setError("");
-              }}
-            >
+            <button type="button" disabled={busy} onClick={close}>
               Cancel
             </button>
           </div>
@@ -1061,19 +1100,12 @@ function DeleteSeason({ season }) {
   );
 }
 
-function SeasonDetail({ season }) {
+function SeasonDetail({ season, onVisibilityChange }) {
   const matchParam = new URLSearchParams(window.location.search).get("match");
   const selectedMatch = season.matches.some((match) => match.id === matchParam)
     ? matchParam
     : null;
   const [tab, setTab] = useState(selectedMatch ? "fixtures" : "overview");
-  const [identity, setIdentity] = useState(null);
-  useEffect(() => {
-    fetch("/api/identity")
-      .then((response) => response.json())
-      .then((data) => setIdentity(data.id))
-      .catch(() => {});
-  }, []);
   const champion = season.champion;
   const leaders = [...season.playerStats];
   const top = (key) =>
@@ -1102,6 +1134,12 @@ function SeasonDetail({ season }) {
           <span>/</span>
           <b>SEASON {String(season.id).padStart(2, "0")}</b>
         </div>
+        {season.hidden && (
+          <p className="archive-visibility-note" role="status">
+            This season is hidden from other people.{" "}
+            <a href="#season-actions">Manage visibility ↓</a>
+          </p>
+        )}
         <section className="season-hero">
           <div className="season-hero-copy">
             <div className="archive-kicker">
@@ -1255,8 +1293,11 @@ function SeasonDetail({ season }) {
           {tab === "stats" && <Statistics season={season} />}
           {tab === "auction" && <Auction season={season} />}
         </div>
-        {identity && identity === season.ownerIdentityId && (
-          <DeleteSeason season={season} />
+        {season.canManage && (
+          <SeasonActions
+            season={season}
+            onVisibilityChange={onVisibilityChange}
+          />
         )}
         <footer className="archive-footer">
           <a href="/s">← MY HUB</a>
@@ -1315,5 +1356,12 @@ export function SeasonArchive({ id }) {
         </main>
       </>
     );
-  return season ? <SeasonDetail season={season} /> : null;
+  return season ? (
+    <SeasonDetail
+      season={season}
+      onVisibilityChange={(hidden) =>
+        setSeason((previous) => ({ ...previous, hidden }))
+      }
+    />
+  ) : null;
 }

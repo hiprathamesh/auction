@@ -14,14 +14,15 @@ try {
     const id = Number(arg);
     if (!Number.isSafeInteger(id) || id < 1 || !output)
       throw new Error("Usage: export <season-id> <output.json>");
-    const season = store.get(id);
-    if (!season) throw new Error(`Season ${id} not found.`);
-    delete season.id;
+    const exported = store.get(id);
+    if (!exported) throw new Error(`Season ${id} not found.`);
+    const { id: _id, hidden, ...season } = exported;
     fs.writeFileSync(
       path.resolve(output),
       JSON.stringify({
         sourceKey: `import:local:season:${id}:${season.startedAt}`,
-        season,
+        // Older importers require "season" and would otherwise discard visibility.
+        ...(hidden ? { hiddenSeason: season } : { season }),
       }),
       { flag: "wx", mode: 0o600 },
     );
@@ -31,9 +32,18 @@ try {
     const input = fs.readFileSync(path.resolve(arg), "utf8");
     if (input.length > 16 * 1024 * 1024)
       throw new Error("Season export is too large.");
-    const { sourceKey, season } = JSON.parse(input);
+    const {
+      sourceKey,
+      season: visibleSeason,
+      hiddenSeason,
+    } = JSON.parse(input);
+    const hidden = hiddenSeason !== undefined;
+    const season = hidden ? hiddenSeason : visibleSeason;
     if (
       !/^import:local:season:[1-9]\d*:\d+$/.test(sourceKey || "") ||
+      (hidden && visibleSeason !== undefined) ||
+      (hidden &&
+        !/^[a-z][a-z0-9]{3,31}$/.test(season?.ownerIdentityId || "")) ||
       !Array.isArray(season?.teams) ||
       !season.teams.length ||
       !Array.isArray(season?.matches) ||
@@ -42,7 +52,7 @@ try {
       !Number.isSafeInteger(season.completedAt)
     )
       throw new Error("Invalid season export.");
-    const saved = store.save(sourceKey, season);
+    const saved = store.save(sourceKey, season, { hidden });
     console.log(
       `${saved.created ? "Imported" : "Already imported"} season as #${saved.id}.`,
     );

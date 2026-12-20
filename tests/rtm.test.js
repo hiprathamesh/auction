@@ -177,8 +177,16 @@ test("retention and RTM use the latest recorded squads across franchise changes"
     squad,
   });
   const save = (key, completedAt, teams) =>
-    store.save(key, { completedAt, teams, matches: [], champion: teams[0] });
-  save("older", 1, [team("seasonhost", hostTeam, [repeat, expired])]);
+    store.save(key, {
+      completedAt,
+      teams,
+      matches: [],
+      champion: teams[0],
+      ownerIdentityId: "seasonhost",
+    });
+  const older = save("older", 1, [
+    team("seasonhost", hostTeam, [repeat, expired]),
+  ]);
   const previousTeams = [
     team("returning", hostTeam, [{ ...repeat, retained: true }, ...available]),
   ];
@@ -223,7 +231,14 @@ test("retention and RTM use the latest recorded squads across franchise changes"
     return response.headers.get("set-cookie").split(";")[0];
   };
   try {
-    const host = await server.connect(await signIn("seasonhost"));
+    const hostCookie = await signIn("seasonhost");
+    const setVisibility = (id, hidden) =>
+      fetch(`${server.url}/api/seasons/${id}/visibility`, {
+        method: "PATCH",
+        headers: { Cookie: hostCookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ hidden }),
+      });
+    const host = await server.connect(hostCookie);
     const joined = nextEvent(host, "room:joined");
     host.emit("room:rejoin", {
       code: room.code,
@@ -231,7 +246,9 @@ test("retention and RTM use the latest recorded squads across franchise changes"
       reconnectToken: token,
     });
     await joined;
-    const friend = await server.connect(await signIn("returning"));
+    const friend = await server.connect(await signIn("returning"), {
+      auth: { roomWire: 2 },
+    });
     const friendSeat = await joinRoom(
       friend,
       room.code,
@@ -248,6 +265,7 @@ test("retention and RTM use the latest recorded squads across franchise changes"
       "room:privateState",
       (state) => state.retention,
     );
+    const beforeRetention = host.testRoom.version;
     host.emit("host:settings", { rtmEnabled: true, retentionEnabled: true });
     assert.deepEqual((await hostView).retention.candidates, []);
     assert.deepEqual(
@@ -295,6 +313,78 @@ test("retention and RTM use the latest recorded squads across franchise changes"
     host.emit("lobby:ready", true);
     friend.emit("lobby:ready", true);
     await ready;
+
+    const fallback = nextRoom(
+      host,
+      (state) => state.previousSeasonId === older.id,
+    );
+    const cleared = nextEvent(
+      friend,
+      "room:privateState",
+      (state) =>
+        state.retention?.candidates.length === 0 &&
+        state.retention.selected.length === 0,
+    );
+    assert.equal((await setVisibility(latest.id, true)).status, 200);
+    assert.ok((await fallback).users.every((user) => !user.ready));
+    await cleared;
+    const repairedSnapshot = nextEvent(friend, "room:update");
+    const repair = await friend.timeout(2000).emitWithAck("room:sync", {
+      version: beforeRetention,
+    });
+    assert.equal(repair.repaired, true);
+    assert.equal((await repairedSnapshot).previousSeasonId, older.id);
+    const stalePick = nextEvent(friend, "app:error");
+    friend.emit("lobby:retain", { playerId: available[0].id, selected: true });
+    assert.match((await stalePick).message, /cannot retain/);
+    const late = await server.connect(await signIn("latefriend"));
+    const lateRoom = nextRoom(late);
+    const latePrivate = nextEvent(late, "room:privateState");
+    const lateTeam = game.FRANCHISES.find(
+      (franchise) => ![hostTeam.id, friendTeam.id].includes(franchise.id),
+    );
+    const lateSeat = await joinRoom(
+      late,
+      room.code,
+      "Late Friend",
+      lateTeam.id,
+    );
+    assert.equal((await lateRoom).previousSeasonId, older.id);
+    assert.deepEqual((await latePrivate).retention, {
+      candidates: [],
+      selected: [],
+    });
+    const lateLeft = nextRoom(host, (state) => state.users.length === 2);
+    host.emit("host:kickUser", { userId: lateSeat.userId });
+    await lateLeft;
+
+    const restored = nextRoom(
+      host,
+      (state) => state.previousSeasonId === latest.id,
+    );
+    const restoredCandidates = nextEvent(
+      friend,
+      "room:privateState",
+      (state) => state.retention?.candidates.length === available.length,
+    );
+    assert.equal((await setVisibility(latest.id, false)).status, 200);
+    await restored;
+    assert.deepEqual((await restoredCandidates).retention.selected, []);
+    const repicked = nextEvent(
+      friend,
+      "room:privateState",
+      (state) => state.retention?.selected.length === available.length,
+    );
+    for (const player of available)
+      friend.emit("lobby:retain", { playerId: player.id, selected: true });
+    await repicked;
+    const readyAgain = nextRoom(host, (state) =>
+      state.users.every((user) => user.ready),
+    );
+    host.emit("lobby:ready", true);
+    friend.emit("lobby:ready", true);
+    await readyAgain;
+
     const newer = save("newer", 3, previousTeams);
     store.close();
     const updated = nextRoom(
@@ -329,6 +419,22 @@ test("retention and RTM use the latest recorded squads across franchise changes"
         (player) => player.retained && player.purchasePrice === 0,
       ),
     );
+
+    const maskedAuction = nextRoom(
+      host,
+      (state) => state.previousSeasonId === null,
+    );
+    assert.equal((await setVisibility(newer.id, true)).status, 200);
+    assert.equal(
+      (await maskedAuction).currentLot.rtmHolderUserId,
+      friendSeat.userId,
+    );
+    const restoredAuction = nextRoom(
+      host,
+      (state) => state.previousSeasonId === newer.id,
+    );
+    assert.equal((await setVisibility(newer.id, false)).status, 200);
+    await restoredAuction;
 
     const wrongHolder = nextEvent(host, "app:error");
     host.emit("auction:rtmToggle", { lotId: lot.id, enabled: true });

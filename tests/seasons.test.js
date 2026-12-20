@@ -1,5 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -8,7 +9,7 @@ const game = require("../server/game");
 const database = require("../data/players.json");
 const { createSeasonStore, makeSeasonSnapshot } = require("../server/seasons");
 const { createCheckpointStore } = require("../server/checkpoints");
-const { startServer, nextEvent } = require("./helpers/server");
+const { startServer, nextEvent, nextRoom } = require("./helpers/server");
 
 function temporary(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "auction-seasons-"));
@@ -139,7 +140,25 @@ test("season snapshots persist scorecards and indexed profiles without private r
     7,
   );
   assert.equal(store.ownerOf(1), "host44");
+  const snapshotBefore = store.get(1);
+  const leadsBefore = store.playerLeaders();
+  const rosterBefore = store.latestRoster();
   const writer = createSeasonStore(file);
+  assert.equal(writer.setHidden(1, "host44", true), true);
+  writer.close();
+  assert.equal(writer.isVisible(1), false);
+  assert.deepEqual(store.playerLeaders(), []);
+  assert.deepEqual(store.playerLeaders(1000, "host44"), leadsBefore);
+  assert.equal(store.latestRoster(), null);
+  assert.deepEqual(writer.get(1), { ...snapshotBefore, hidden: true });
+  assert.deepEqual(writer.save(room.seasonKey, snapshot), {
+    id: 1,
+    created: false,
+  });
+  assert.equal(writer.isVisible(1), false);
+  assert.equal(writer.setHidden(1, "host44", false), true);
+  assert.deepEqual(store.playerLeaders(), leadsBefore);
+  assert.deepEqual(store.latestRoster(), rosterBefore);
   assert.equal(writer.remove(1), true);
   writer.close();
   assert.deepEqual(store.playerLeaders(), []);
@@ -148,8 +167,64 @@ test("season snapshots persist scorecards and indexed profiles without private r
   store.close();
 });
 
+test("season portability keeps hidden snapshots private and reads legacy exports", (t) => {
+  const directory = temporary(t);
+  const file = path.join(directory, "seasons.sqlite");
+  const { room } = sampleRoom();
+  const store = createSeasonStore(file);
+  try {
+    store.save(room.seasonKey, makeSeasonSnapshot(room), { hidden: true });
+    const cli = (...args) =>
+      spawnSync(
+        process.execPath,
+        [path.join(__dirname, "../scripts/season_portability.js"), ...args],
+        { env: { ...process.env, SEASONS_DB_PATH: file }, encoding: "utf8" },
+      );
+    const output = path.join(directory, "season.json");
+    const exported = cli("export", "1", output);
+    assert.equal(exported.status, 0, exported.stderr);
+    const backup = JSON.parse(fs.readFileSync(output, "utf8"));
+    assert.equal(backup.season, undefined);
+    assert.equal(backup.hiddenSeason.hidden, undefined);
+    const imported = cli("import", output);
+    assert.equal(imported.status, 0, imported.stderr);
+    assert.equal(store.getForViewer(2, "friend44"), null);
+    assert.deepEqual(store.get(2), { ...store.get(1), id: 2 });
+    assert.match(cli("import", output).stdout, /Already imported season as #2/);
+
+    const legacy = path.join(directory, "legacy.json");
+    const legacySourceKey = backup.sourceKey.replace("season:1:", "season:10:");
+    fs.writeFileSync(
+      legacy,
+      JSON.stringify({
+        sourceKey: legacySourceKey,
+        season: backup.hiddenSeason,
+      }),
+    );
+    const legacyImport = cli("import", legacy);
+    assert.equal(legacyImport.status, 0, legacyImport.stderr);
+    assert.equal(store.getForViewer(3, "friend44").hidden, false);
+
+    const conflict = path.join(directory, "conflict.json");
+    fs.writeFileSync(
+      conflict,
+      JSON.stringify({
+        ...backup,
+        sourceKey: legacySourceKey,
+      }),
+    );
+    const conflictImport = cli("import", conflict);
+    assert.equal(conflictImport.status, 1);
+    assert.match(conflictImport.stderr, /already exists as visible/);
+    assert.equal(store.getForViewer(3, "friend44").hidden, false);
+    assert.equal(store.get(4), null);
+  } finally {
+    store.close();
+  }
+});
+
 test(
-  "identity sessions protect personal season lists and host-owned deletion",
+  "identity sessions protect season visibility and restore the original archive for others",
   { timeout: 20000 },
   async (t) => {
     const file = path.join(temporary(t), "seasons.sqlite");
@@ -230,6 +305,88 @@ test(
       assert.equal(matchLog.matches[0].matchId, "league-1");
       assert.equal(matchLog.matches[0].opponent, room.users[1].teamName);
       assert.equal(profile.seasons[0].results[0].opponentId, "friend44");
+      const seasonPath = "/api/seasons/1";
+      const ballsPath = seasonPath + "/matches/league-1/balls";
+      const playerPath = `/api/players/${player.id}`;
+      const read = (route, cookie) =>
+        fetch(server.url + route, { headers: { Cookie: cookie } });
+      const visibility = (hidden, cookie) =>
+        fetch(server.url + seasonPath + "/visibility", {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            ...(cookie ? { Cookie: cookie } : {}),
+          },
+          body: JSON.stringify({ hidden }),
+        });
+      const archiveViews = [
+        seasonPath,
+        ballsPath,
+        "/api/seasons",
+        "/api/hub",
+        "/api/users/host44",
+        "/api/players",
+        playerPath,
+        playerPath + "/matches",
+      ];
+      const friendViews = () =>
+        Promise.all(
+          archiveViews.map(async (route) =>
+            (await read(route, friend.cookie)).json(),
+          ),
+        );
+      const beforeHide = await friendViews();
+      assert.equal((await visibility(true)).status, 401);
+      assert.equal((await visibility(true, friend.cookie)).status, 404);
+      assert.equal((await visibility(true, host.cookie)).status, 200);
+      assert.equal((await visibility(false, friend.cookie)).status, 404);
+      assert.equal((await read(seasonPath, friend.cookie)).status, 404);
+      assert.equal((await read(ballsPath, friend.cookie)).status, 404);
+      const [, , list, hub, manager, directory, career, log] =
+        await friendViews();
+      assert.deepEqual(list.seasons, []);
+      assert.deepEqual(hub, {
+        id: "friend44",
+        seasons: [],
+        people: [],
+        leaders: [],
+      });
+      assert.deepEqual(manager.totals, {
+        seasons: 0,
+        trophies: 0,
+        wins: 0,
+        losses: 0,
+        teams: 0,
+      });
+      assert.equal(
+        directory.players.find((entry) => entry.id === player.id).seasons,
+        undefined,
+      );
+      assert.deepEqual(career.seasons, []);
+      assert.equal(career.totals.runs, 0);
+      assert.deepEqual(log.matches, []);
+      const hidden = await (await read(seasonPath, host.cookie)).json();
+      assert.deepEqual(hidden, {
+        ...beforeHide[0],
+        hidden: true,
+        canManage: true,
+      });
+      assert.deepEqual(
+        await (await read(ballsPath, host.cookie)).json(),
+        beforeHide[1],
+      );
+      assert.deepEqual(
+        await (await read(playerPath, host.cookie)).json(),
+        beforeHide[6],
+      );
+      assert.equal(
+        (await (await read("/api/seasons", host.cookie)).json()).seasons[0]
+          .hidden,
+        true,
+      );
+      assert.equal((await visibility(false, host.cookie)).status, 200);
+      assert.deepEqual(await friendViews(), beforeHide);
+
       assert.equal(
         (
           await fetch(`${server.url}/api/seasons/1`, {
@@ -309,6 +466,24 @@ test(
       ).json();
       assert.equal(listed.seasons.length, 1);
       assert.equal(socket.testRoom.archivedSeasonId, 1);
+      const setVisibility = (hidden) =>
+        fetch(`${server.url}/api/seasons/1/visibility`, {
+          method: "PATCH",
+          headers: { Cookie: host.cookie, "Content-Type": "application/json" },
+          body: JSON.stringify({ hidden }),
+        });
+      const hiddenRoom = nextRoom(
+        socket,
+        (state) => state.archivedSeasonId === null,
+      );
+      assert.equal((await setVisibility(true)).status, 200);
+      assert.equal((await hiddenRoom).settings.recordSeason, false);
+      const restoredRoom = nextRoom(
+        socket,
+        (state) => state.archivedSeasonId === 1,
+      );
+      assert.equal((await setVisibility(false)).status, 200);
+      assert.equal((await restoredRoom).settings.recordSeason, true);
       socket.disconnect();
     } finally {
       server.child.kill();
@@ -316,6 +491,63 @@ test(
     }
   },
 );
+
+test("restored rooms with an unavailable archive keep playing without exposing its references", async (t) => {
+  const directory = temporary(t);
+  const file = path.join(directory, "seasons.sqlite");
+  fs.writeFileSync(file, "unavailable archive");
+  const { room: completed, token } = sampleRoom();
+  completed.archivedSeasonId = 2;
+  completed.settings.recordSeason = true;
+  const lobby = game.createRoom("FGHJK", { ...completed.users[0] }, database);
+  const candidate = completed.users[0].squad[0].id;
+  lobby.settings.retentionEnabled = true;
+  lobby.previousSeason = {
+    id: 1,
+    players: { [candidate]: { identityId: "host44", retained: false } },
+  };
+  const checkpoint = createCheckpointStore({ enabled: true, directory });
+  checkpoint.save(lobby);
+  checkpoint.save(completed);
+  const server = await startServer(t, {
+    ROOM_CHECKPOINTS: "1",
+    ROOM_DATA_DIR: directory,
+    SEASONS_DB_PATH: file,
+  });
+  try {
+    const { cookie } = await identify(server.url, "host44");
+    const reconnect = async (room) => {
+      const socket = await server.connect(cookie);
+      const snapshot = nextRoom(socket);
+      const privateState = nextEvent(socket, "room:privateState");
+      socket.emit("room:rejoin", {
+        code: room.code,
+        userId: room.hostId,
+        reconnectToken: token,
+      });
+      return {
+        socket,
+        snapshot: await snapshot,
+        privateState: await privateState,
+      };
+    };
+    const lobbyState = await reconnect(lobby);
+    assert.equal(lobbyState.snapshot.previousSeasonId, null);
+    assert.equal(lobbyState.privateState.retention, null);
+    const rejected = nextEvent(lobbyState.socket, "app:error");
+    lobbyState.socket.emit("lobby:retain", {
+      playerId: candidate,
+      selected: true,
+    });
+    assert.match((await rejected).message, /cannot retain/);
+    const completedState = await reconnect(completed);
+    assert.equal(completedState.snapshot.phase, "complete");
+    assert.equal(completedState.snapshot.archivedSeasonId, null);
+  } finally {
+    server.child.kill();
+    await new Promise((resolve) => server.child.once("exit", resolve));
+  }
+});
 
 test(
   "Hub, profiles, and season scorecards fit a mobile browser and link together",
@@ -484,6 +716,25 @@ test(
       );
       await expect(
         page.getByRole("button", { name: /show brief scorecard/i }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Delete this season" }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Hide this season" }).click();
+      await page
+        .getByRole("button", { name: "Hide season", exact: true })
+        .click();
+      await expect(page.getByRole("status")).toContainText(
+        "hidden from other people",
+      );
+      await page.goto(`${url}/s/all`);
+      await page.getByRole("link", { name: /S01.*Hidden/i }).click();
+      await page.getByRole("button", { name: "Restore this season" }).click();
+      await page
+        .getByRole("button", { name: "Restore season", exact: true })
+        .click();
+      await expect(
+        page.getByRole("button", { name: "Hide this season" }),
       ).toBeVisible();
       const fresh = await browser.newPage({
         viewport: { width: 1280, height: 800 },

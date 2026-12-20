@@ -280,7 +280,12 @@ function retentionLimit(room) {
 }
 
 function canRetainPlayer(room, user, player) {
-  if (!room.settings.retentionEnabled || !user.identityId || !player)
+  if (
+    !room.settings.retentionEnabled ||
+    room.previousSeasonUnavailable ||
+    !user.identityId ||
+    !player
+  )
     return false;
   const previous = room.previousSeason?.players[player.id];
   return (
@@ -324,10 +329,29 @@ function resetRetentionReadiness(room) {
   }
 }
 
+function updatePreviousSeason(room, previousSeason) {
+  const retentionSourceChanged =
+    room.settings.retentionEnabled &&
+    (room.previousSeasonUnavailable ||
+      JSON.stringify(room.previousSeason ?? null) !==
+        JSON.stringify(previousSeason));
+  room.previousSeason = previousSeason;
+  room.previousSeasonUnavailable = false;
+  if (retentionSourceChanged) {
+    resetRetentionReadiness(room);
+    room.lastNotice = {
+      kind: "settings",
+      text: "The latest recorded season changed. Review your retentions and ready up again.",
+    };
+  }
+  return retentionSourceChanged;
+}
+
 function privateRetention(room, user) {
   if (
     room.phase !== "lobby" ||
     !room.settings.retentionEnabled ||
+    room.previousSeasonUnavailable ||
     !room.previousSeason ||
     !room.verifySeatIdentity?.(user)
   )
@@ -406,9 +430,21 @@ function publicUser(
   };
 }
 
+function visibleArchivedSeasonId(room) {
+  const { archivedSeasonId } = room;
+  return archivedSeasonId && !room.isArchivedSeasonHidden?.()
+    ? archivedSeasonId
+    : null;
+}
+
 function publicRoom(room, viewerId, compact = false) {
   const rosterHidden =
     compact && ["league", "playoffs", "final", "complete"].includes(room.phase);
+  const archivedSeasonId = visibleArchivedSeasonId(room);
+  const lastNotice =
+    !archivedSeasonId && room.lastNotice?.kind === "seasonRecorded"
+      ? null
+      : room.lastNotice;
   const lot = room.currentLot
     ? {
         id: room.currentLot.id,
@@ -463,8 +499,13 @@ function publicRoom(room, viewerId, compact = false) {
     phase: room.phase,
     hostId: room.hostId,
     viewerId,
-    settings: room.settings,
-    previousSeasonId: room.previousSeason?.id ?? null,
+    settings:
+      room.archivedSeasonId && !archivedSeasonId
+        ? { ...room.settings, recordSeason: false }
+        : room.settings,
+    previousSeasonId: room.previousSeasonUnavailable
+      ? null
+      : (room.previousSeason?.id ?? null),
     users: room.users.map((u) =>
       rosterHidden
         ? { ...teamSummary(u), squad: [], lineup: [], bowlerIds: [] }
@@ -528,8 +569,8 @@ function publicRoom(room, viewerId, compact = false) {
             basePrice: x.basePrice,
             lotNumber: x.lotNumber,
           })),
-          latestLotResult: room.lastNotice,
-          lastNotice: room.lastNotice,
+          latestLotResult: lastNotice,
+          lastNotice,
         }),
     lotHistory: room.lotHistory.slice(-18),
     // Send a compact fixture index only. Full scorecards are already exposed
@@ -579,7 +620,7 @@ function publicRoom(room, viewerId, compact = false) {
       : room.matchResults.slice(-10).map(publicMatchResult),
     playoff: room.playoff,
     championId: room.championId,
-    archivedSeasonId: room.archivedSeasonId || null,
+    archivedSeasonId,
   };
 }
 
@@ -933,17 +974,7 @@ function startAuction(io, room, playerDB, latestRoster) {
     room.settings.rtmEnabled || room.settings.retentionEnabled
       ? (latestRoster?.() ?? null)
       : null;
-  const retentionSourceChanged =
-    room.settings.retentionEnabled &&
-    JSON.stringify(room.previousSeason ?? null) !==
-      JSON.stringify(previousSeason);
-  room.previousSeason = previousSeason;
-  if (retentionSourceChanged) {
-    resetRetentionReadiness(room);
-    room.lastNotice = {
-      kind: "settings",
-      text: "The latest recorded season changed. Review your retentions and ready up again.",
-    };
+  if (updatePreviousSeason(room, previousSeason)) {
     broadcast(io, room);
     return { ok: false };
   }
@@ -2057,7 +2088,11 @@ function broadcast(io, room, announce = true, syncPrivateState = announce) {
     }
   }
 
-  if (announce && room.lastNotice)
+  if (
+    announce &&
+    room.lastNotice &&
+    (room.lastNotice.kind !== "seasonRecorded" || visibleArchivedSeasonId(room))
+  )
     io.to(room.code).emit("room:notice", room.lastNotice);
 }
 
@@ -2113,6 +2148,7 @@ module.exports = {
   hasRtmRight,
   setRetention,
   resetRetentionReadiness,
+  updatePreviousSeason,
   refreshCurrentLotRtmHolder,
   hasEligibleNextBidder,
   canRtmHolderStillChangeDecision,

@@ -193,7 +193,7 @@ function createSeasonStore(file) {
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;",
       );
       const version = opened.prepare("PRAGMA user_version").get().user_version;
-      if (version > 4)
+      if (version > 5)
         throw new Error("Unsupported season archive database version.");
       opened.exec(`CREATE TABLE IF NOT EXISTS seasons (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -204,7 +204,7 @@ function createSeasonStore(file) {
       match_count INTEGER NOT NULL,
       data TEXT NOT NULL
       )`);
-      if (version < 4) {
+      if (version < 5) {
         opened.exec("BEGIN IMMEDIATE");
         try {
           if (version < 2)
@@ -224,11 +224,14 @@ function createSeasonStore(file) {
             CREATE INDEX season_players_runs ON season_players(runs DESC);
             CREATE INDEX season_players_wickets ON season_players(wickets DESC);
             ALTER TABLE seasons ADD COLUMN owner_id TEXT;`);
-          for (const row of opened
-            .prepare("SELECT id, data FROM seasons")
-            .all())
-            indexSeason(opened, row.id, JSON.parse(row.data));
-          opened.exec("PRAGMA user_version=4; COMMIT");
+          if (version < 4)
+            for (const row of opened
+              .prepare("SELECT id, data FROM seasons")
+              .all())
+              indexSeason(opened, row.id, JSON.parse(row.data));
+          opened.exec(`ALTER TABLE seasons ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+            CREATE INDEX seasons_hidden_owner ON seasons(owner_id) WHERE hidden = 1;
+            PRAGMA user_version=5; COMMIT`);
         } catch (error) {
           opened.exec("ROLLBACK");
           throw error;
@@ -242,20 +245,26 @@ function createSeasonStore(file) {
     }
     return db;
   }
-  function save(sourceKey, season) {
+  function save(sourceKey, season, { hidden = false } = {}) {
+    if (hidden && !season.ownerIdentityId)
+      throw new Error("A hidden season requires a recording owner.");
     const database = open();
     database.exec("BEGIN IMMEDIATE");
     try {
       const existing = database
-        .prepare("SELECT id FROM seasons WHERE source_key = ?")
+        .prepare("SELECT id, hidden FROM seasons WHERE source_key = ?")
         .get(sourceKey);
       if (existing) {
+        if (hidden && !existing.hidden)
+          throw new Error(
+            "This season already exists as visible in the destination archive.",
+          );
         database.exec("COMMIT");
         return { id: Number(existing.id), created: false };
       }
       const result = database
         .prepare(
-          "INSERT INTO seasons (source_key, completed_at, champion_name, team_count, match_count, data, owner_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO seasons (source_key, completed_at, champion_name, team_count, match_count, data, owner_id, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           sourceKey,
@@ -265,6 +274,7 @@ function createSeasonStore(file) {
           season.matches.length,
           JSON.stringify(season),
           season.ownerIdentityId || null,
+          Number(hidden),
         );
       indexSeason(database, Number(result.lastInsertRowid), season);
       database.exec("COMMIT");
@@ -277,9 +287,44 @@ function createSeasonStore(file) {
   }
   function get(id) {
     const row = open()
-      .prepare("SELECT id, data FROM seasons WHERE id = ?")
+      .prepare("SELECT id, data, hidden FROM seasons WHERE id = ?")
       .get(id);
-    return row ? { id: Number(row.id), ...JSON.parse(row.data) } : null;
+    return row
+      ? {
+          ...JSON.parse(row.data),
+          id: Number(row.id),
+          hidden: Boolean(row.hidden),
+        }
+      : null;
+  }
+  function getForViewer(id, viewerId) {
+    const row = open()
+      .prepare(
+        "SELECT id, data, owner_id, hidden FROM seasons WHERE id = ? AND (hidden = 0 OR owner_id = ?)",
+      )
+      .get(id, viewerId);
+    return row
+      ? {
+          id: Number(row.id),
+          ...JSON.parse(row.data),
+          hidden: Boolean(row.hidden),
+          canManage: Boolean(viewerId && row.owner_id === viewerId),
+        }
+      : null;
+  }
+  function isVisible(id) {
+    return Boolean(
+      open()
+        .prepare("SELECT 1 FROM seasons WHERE id = ? AND hidden = 0")
+        .get(id),
+    );
+  }
+  function setHidden(id, ownerId, hidden) {
+    const matched = open()
+      .prepare("UPDATE seasons SET hidden = ? WHERE id = ? AND owner_id = ?")
+      .run(Number(hidden), id, ownerId).changes;
+    if (matched) leadersCache = undefined;
+    return matched > 0;
   }
   function latestRoster() {
     const rows = open()
@@ -287,7 +332,7 @@ function createSeasonStore(file) {
         `SELECT latest.id AS seasonId, p.player_id AS playerId,
           json_extract(p.data, '$.squadOwnerId') AS identityId,
           json_extract(p.data, '$.retained') AS retained
-        FROM (SELECT id FROM seasons ORDER BY id DESC LIMIT 1) AS latest
+        FROM (SELECT id FROM seasons WHERE hidden = 0 ORDER BY id DESC LIMIT 1) AS latest
         LEFT JOIN season_players p ON p.season_id = latest.id
           AND json_extract(p.data, '$.squadOwnerId') IS NOT NULL
         ORDER BY p.player_id`,
@@ -309,7 +354,7 @@ function createSeasonStore(file) {
   function list(before = Number.MAX_SAFE_INTEGER, limit = 24) {
     return open()
       .prepare(
-        "SELECT id, completed_at AS completedAt, champion_name AS championName, team_count AS teamCount, match_count AS matchCount FROM seasons WHERE id < ? ORDER BY id DESC LIMIT ?",
+        "SELECT id, completed_at AS completedAt, champion_name AS championName, team_count AS teamCount, match_count AS matchCount FROM seasons WHERE hidden = 0 AND id < ? ORDER BY id DESC LIMIT ?",
       )
       .all(before, limit)
       .map((row) => ({ ...row, id: Number(row.id) }));
@@ -325,17 +370,30 @@ function createSeasonStore(file) {
   function listForUser(userId, before = Number.MAX_SAFE_INTEGER, limit = 24) {
     return open()
       .prepare(
-        `SELECT s.id, s.completed_at AS completedAt,
+        `SELECT m.season_id AS id, s.completed_at AS completedAt,
       s.champion_name AS championName, s.team_count AS teamCount,
-      s.match_count AS matchCount, m.team_name AS yourTeam,
+      s.match_count AS matchCount, s.hidden, m.team_name AS yourTeam,
       m.display_name AS yourName, m.finish AS leagueFinish, m.champion AS champion
-      FROM seasons s JOIN season_members m ON m.season_id=s.id
-      WHERE m.identity_id=? AND s.id<? ORDER BY s.id DESC LIMIT ?`,
+      FROM season_members m JOIN seasons s ON s.id=m.season_id
+      WHERE m.identity_id=? AND m.season_id<? AND s.hidden=0
+      UNION ALL
+      SELECT s.id, s.completed_at AS completedAt,
+      s.champion_name AS championName, s.team_count AS teamCount,
+      s.match_count AS matchCount, s.hidden, m.team_name AS yourTeam,
+      m.display_name AS yourName, m.finish AS leagueFinish, m.champion AS champion
+      FROM seasons s
+      LEFT JOIN season_members m ON m.season_id=s.id AND m.identity_id=?
+      WHERE s.hidden=1 AND s.owner_id=? AND s.id<?
+      ORDER BY id DESC LIMIT ?`,
       )
-      .all(userId, before, limit)
-      .map((row) => ({ ...row, id: Number(row.id) }));
+      .all(userId, before, userId, userId, before, limit)
+      .map((row) => ({
+        ...row,
+        id: Number(row.id),
+        hidden: Boolean(row.hidden),
+      }));
   }
-  function userSeasons(userId) {
+  function userSeasons(userId, viewerId = null) {
     return open()
       .prepare(
         `SELECT s.id, s.completed_at AS completedAt, s.data,
@@ -343,9 +401,9 @@ function createSeasonStore(file) {
       m.room_user_id AS roomUserId, m.display_name AS displayName, m.team_name AS teamName, m.team_id AS teamId,
       m.finish AS leagueFinish, m.wins, m.losses, m.champion
       FROM season_members m JOIN seasons s ON s.id=m.season_id
-      WHERE m.identity_id=? ORDER BY s.id DESC`,
+      WHERE m.identity_id=? AND (s.hidden=0 OR s.owner_id=?) ORDER BY s.id DESC`,
       )
-      .all(userId)
+      .all(userId, viewerId)
       .map(({ data, roomUserId, ...row }) => {
         const season = JSON.parse(data);
         const team = season.teams.find((entry) => entry.id === roomUserId);
@@ -407,26 +465,29 @@ function createSeasonStore(file) {
         `SELECT m.identity_id AS id, COUNT(DISTINCT m.season_id) AS seasons,
       MAX(m.display_name) AS displayName FROM season_members mine
       JOIN season_members m ON m.season_id=mine.season_id
+      JOIN seasons s ON s.id=mine.season_id
       WHERE mine.identity_id=? AND m.identity_id IS NOT NULL AND m.identity_id<>?
+        AND (s.hidden=0 OR s.owner_id=?)
       GROUP BY m.identity_id ORDER BY seasons DESC, id LIMIT 100`,
       )
-      .all(userId, userId);
+      .all(userId, userId, userId);
   }
-  function playerSeasons(playerId) {
+  function playerSeasons(playerId, viewerId = null) {
     return open()
       .prepare(
-        "SELECT data FROM season_players WHERE player_id=? ORDER BY season_id DESC",
+        `SELECT p.data FROM season_players p JOIN seasons s ON s.id=p.season_id
+        WHERE p.player_id=? AND (s.hidden=0 OR s.owner_id=?) ORDER BY s.id DESC`,
       )
-      .all(playerId)
+      .all(playerId, viewerId)
       .map((row) => JSON.parse(row.data));
   }
-  function playerMatchLog(playerId) {
+  function playerMatchLog(playerId, viewerId = null) {
     const seasons = open()
       .prepare(
         `SELECT s.id, s.data FROM season_players p JOIN seasons s ON s.id=p.season_id
-        WHERE p.player_id=? ORDER BY s.id DESC`,
+        WHERE p.player_id=? AND (s.hidden=0 OR s.owner_id=?) ORDER BY s.id DESC`,
       )
-      .all(playerId);
+      .all(playerId, viewerId);
     return seasons.flatMap(({ id, data }) => {
       const season = JSON.parse(data);
       const team = season.teams.find((entry) =>
@@ -488,28 +549,35 @@ function createSeasonStore(file) {
       });
     });
   }
-  function playerLeaders(limit = 1000) {
+  function playerLeaders(limit = 1000, viewerId = null) {
     const database = open();
+    const privateOwner = database
+      .prepare(
+        "SELECT owner_id FROM seasons WHERE hidden=1 AND owner_id=? LIMIT 1",
+      )
+      .get(viewerId)?.owner_id;
     // The version changes when an import or another connection commits.
     const version = database.prepare("PRAGMA data_version").get().data_version;
-    if (leadersCache?.version === version)
+    if (!privateOwner && leadersCache?.version === version)
       return leadersCache.rows.slice(0, limit);
     const rows = database
       .prepare(
         `SELECT player_id AS id, MAX(name) AS name,
       COUNT(*) AS seasons, SUM(runs) AS runs, SUM(wickets) AS wickets,
       SUM(mvp_score) AS mvpScore,
-      SUM(CASE WHEN json_extract(data, '$.matches') > 0 THEN 1 ELSE 0 END) AS seasonsPlayed,
-      SUM(COALESCE(json_extract(data, '$.balls'), 0)) AS balls,
-      SUM(COALESCE(json_extract(data, '$.outs'), 0)) AS outs,
-      SUM(COALESCE(json_extract(data, '$.bowlerBalls'), 0)) AS bowlerBalls,
-      SUM(COALESCE(json_extract(data, '$.bowlerRuns'), 0)) AS bowlerRuns,
-      COUNT(json_extract(data, '$.price')) AS auctionSales,
-      SUM(COALESCE(json_extract(data, '$.price'), 0)) AS auctionSpend FROM season_players
+      SUM(CASE WHEN json_extract(p.data, '$.matches') > 0 THEN 1 ELSE 0 END) AS seasonsPlayed,
+      SUM(COALESCE(json_extract(p.data, '$.balls'), 0)) AS balls,
+      SUM(COALESCE(json_extract(p.data, '$.outs'), 0)) AS outs,
+      SUM(COALESCE(json_extract(p.data, '$.bowlerBalls'), 0)) AS bowlerBalls,
+      SUM(COALESCE(json_extract(p.data, '$.bowlerRuns'), 0)) AS bowlerRuns,
+      COUNT(json_extract(p.data, '$.price')) AS auctionSales,
+      SUM(COALESCE(json_extract(p.data, '$.price'), 0)) AS auctionSpend
+      FROM season_players p JOIN seasons s ON s.id=p.season_id
+      WHERE s.hidden=0 OR s.owner_id=?
       GROUP BY player_id ORDER BY runs DESC, wickets DESC, player_id`,
       )
-      .all();
-    leadersCache = { version, rows };
+      .all(privateOwner ?? null);
+    if (!privateOwner) leadersCache = { version, rows };
     return rows.slice(0, limit);
   }
   function ownerOf(id) {
@@ -550,6 +618,9 @@ function createSeasonStore(file) {
   return {
     save,
     get,
+    getForViewer,
+    isVisible,
+    setHidden,
     latestRoster,
     list,
     remove,
